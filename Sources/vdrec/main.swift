@@ -11,7 +11,7 @@ vdrec：让 VDRec 录 ego lite 的窗口（人和 AI agent 都能用）
   vdrec list      屏幕上的 ego 窗口和 ego 的任务空间
 
 结果是一行 JSON，ok 为 false 时退出码是 1。VDRec 没开会自动打开。
---space 指的空间没人在看时，VDRec 会把它开成独立窗口（指针会被挪过去不到一秒）。
+--space 指的空间没人在看时，VDRec 会把它开成独立窗口（ego 会被切到前面一秒左右；指针不在 ego 窗口上时会被借去半秒左右再放回）。
 不写 -o 时存到 VDRec 设置里的文件夹（默认 ~/Movies/VDRec）。
 -s 是窗口大小（点，视频是 2 倍像素）。-s laptop 和这台 Mac 的笔记本屏幕一样大，合盖时也按笔记本屏幕算，
 没有内建屏的 Mac 用 1920x1080。不写 -s 用 VDRec 设置里的大小（默认 laptop）。

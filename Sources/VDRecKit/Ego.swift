@@ -95,45 +95,96 @@ public enum Ego {
 
     /// 这个空间的卡片：名字正上方的大按钮。同名的文字不止一处（藏着的 agent 空间自己的控制条里也有），
     /// 逐个看哪个正上方有卡片。
-    static func card(_ name: String, in window: AXUIElement) -> CGRect? {
-        let cards = cards(in: window)
+    static func cardElement(_ name: String, in window: AXUIElement) -> AXUIElement? {
+        let cards = AX.all(in: window) { e in
+            guard AX.role(e) == "AXButton", let f = AX.frame(e) else { return false }
+            return f.width > 100 && f.height > 60
+        }
         for l in labels(name, in: window) {
             guard let lf = AX.frame(l) else { continue }
-            if let f = cards.first(where: { f in
+            if let c = cards.first(where: { c in
+                guard let f = AX.frame(c) else { return false }
                 let gap = lf.minY - f.maxY
                 return gap > -4 && gap < 40 && f.minX <= lf.minX + 2 && f.maxX >= lf.maxX - 2
-            }) { return f }
+            }) { return c }
         }
         return nil
     }
 
-    /// 合成鼠标移动（真的会挪指针）。每个合成事件都清掉修饰键，免得继承当前按着的键。
+    /// 合成的指针事件只发给 ego 进程、指定落在哪个窗口：系统指针不动（12-04 用户：指针被挪走有点干扰）。
+    /// 每个合成事件都清掉修饰键，免得继承当前按着的键。
+    static func post(_ e: CGEvent, to pid: pid_t, window: Int) {
+        e.flags = []
+        e.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(window))
+        e.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(window))
+        e.postToPid(pid)
+    }
+
+    /// 真的挪系统指针。每个合成事件都清掉修饰键，免得继承当前按着的键。
     static func moveMouse(to p: CGPoint) {
         guard let e = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left) else { return }
         e.flags = []
         e.post(tap: .cghidEventTap)
     }
 
-    /// 在指针所在处滚动，按像素；负数往下滚。
-    static func scroll(by dy: CGFloat) {
-        guard let e = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
-                              wheel1: Int32(dy.rounded()), wheel2: 0, wheel3: 0) else { return }
-        e.flags = []
-        e.post(tap: .cghidEventTap)
+    /// 悬停到 p：先落在旁边一点再到 p，保证 ego 看到一次移动；连着发会被合并，中间隔一下
+    static func hover(_ p: CGPoint, pid: pid_t, window: Int) async {
+        for dx in [-6.0, 0.0] {
+            guard let e = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved,
+                                  mouseCursorPosition: CGPoint(x: p.x + dx, y: p.y), mouseButton: .left) else { continue }
+            post(e, to: pid, window: window)
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+    }
+
+    /// 把应用切到前台。VDRec 是后台的菜单栏应用，它调 activate() 时系统可能不理（macOS 14 起激活是协作式的），
+    /// 再用辅助功能把它设成最前面的应用。
+    static func bringToFront(_ app: NSRunningApplication) {
+        app.activate()
+        AX.set(AXUIElementCreateApplication(app.processIdentifier), kAXFrontmostAttribute, kCFBooleanTrue)
+    }
+
+    /// 窗口在 WindowServer 里的编号：按进程和位置大小对上
+    static func windowNumber(_ frame: CGRect, pid: pid_t) -> Int {
+        let list = (CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]]) ?? []
+        for w in list where (w[kCGWindowOwnerPID as String] as? pid_t) == pid {
+            guard let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { continue }
+            if abs((b["X"] ?? 0) - frame.minX) < 2, abs((b["Y"] ?? 0) - frame.minY) < 2,
+               abs((b["Width"] ?? 0) - frame.width) < 2, abs((b["Height"] ?? 0) - frame.height) < 2 {
+                return w[kCGWindowNumber as String] as? Int ?? 0
+            }
+        }
+        return 0
     }
 
     /// 把没人在看的 agent 空间开成独立窗口，返回这个窗口。
-    /// 做法和人手动一样：在一个 ego 窗口里打开空间总览 → 指针悬停到这个空间的卡片上 →
-    /// 点卡片右上角的「Open Space in new window」→ 关掉总览。指针会被挪过去不到一秒再放回来。
+    /// 做法和人手动一样：在一个 ego 窗口里打开空间总览 → 悬停到这个空间的卡片上 →
+    /// 点卡片右上角的「Open Space in new window」→ 关掉总览。ego 是前台应用、真实指针也在它窗口上时才认悬停
+    /// （12-04 虚拟机实测）：所以要把它切到前面一下，完了切回去；指针本来就在 ego 窗口上时悬停只发给 ego、指针不动，
+    /// 不在时把指针挪到卡片上，按下按钮马上放回。
     public static func reveal(space name: String) async throws -> AXUIElement {
         if let w = window(titled: name) { return w }
         guard let ae = appElement() else { throw VDRecError("ego lite 没在运行") }
 
-        var host = windows().first { overviewButton(in: $0) != nil }
+        // ego 只在真实指针停在它的窗口上时才认悬停（12-04 虚拟机实测）。你的指针正好停在某个 ego 窗口上，
+        // 就用那个窗口：悬停只发给 ego，指针不用动。最小化的窗口不算。
+        // agent 正在控制的空间窗口不响应用户的悬停（12-04 虚拟机实测），尽量用用户自己的窗口；
+        // agent 空间的窗口标题就是空间名。
+        let pointer = CGEvent(source: nil)?.location ?? .zero
+        let agentNames = Set(((try? await spaces()) ?? []).filter { $0.ownership == "agent" }.map(\.name))
+        func pickHost() -> AXUIElement? {
+            let hosts = windows().filter {
+                AX.value($0, kAXMinimizedAttribute, as: Bool.self) != true && overviewButton(in: $0) != nil
+            }
+            let own = hosts.filter { !agentNames.contains(AX.title($0)) }
+            let underPointer = { (w: AXUIElement) in AX.frame(w)?.contains(pointer) == true }
+            return own.first(where: underPointer) ?? own.first ?? hosts.first(where: underPointer) ?? hosts.first
+        }
+        var host = pickHost()
         if host == nil {
             // Chromium 默认不暴露原生界面的无障碍树，要先打开
             AX.set(ae, "AXManualAccessibility", kCFBooleanTrue)
-            _ = await waitUntil(2) { host = windows().first { overviewButton(in: $0) != nil }; return host != nil }
+            _ = await waitUntil(2) { host = pickHost(); return host != nil }
         }
         guard let host, let toggle = overviewButton(in: host) else {
             throw VDRecError("屏幕上要有一个 ego 窗口，才能打开空间总览")
@@ -141,13 +192,16 @@ public enum Ego {
 
         let previous = NSWorkspace.shared.frontmostApplication
         defer {
-            if let previous, previous.processIdentifier != app()?.processIdentifier { previous.activate() }
+            if let previous, previous.processIdentifier != app()?.processIdentifier { bringToFront(previous) }
         }
 
-        // 悬停靠真实指针，窗口被别的窗口（比如跑 agent 的终端）盖住时 ego 收不到，所以先把它提到最前
-        app()?.activate()
-        AXUIElementPerformAction(host, kAXRaiseAction as CFString)
-        try? await Task.sleep(nanoseconds: 300_000_000)
+        // ego 不在前台时不认悬停，先把它和这个窗口提到最前，等它真的到前台
+        if let ego = app() {
+            bringToFront(ego)
+            AXUIElementPerformAction(host, kAXRaiseAction as CFString)
+            _ = await waitUntil(1) { NSWorkspace.shared.frontmostApplication?.processIdentifier == ego.processIdentifier }
+        }
+        try? await Task.sleep(nanoseconds: 200_000_000)
 
         // 用户可能自己开着总览：开着就直接用、用完不关；关着才打开、用完关上。
         // （按钮是开关，总览开着时再按一下就关了，读到的还是关之前的卡片，悬停落空。12-04 本机实际出过）
@@ -156,51 +210,66 @@ public enum Ego {
         func closeOverview() { if !wasOpen, overviewOpen(host) { AX.press(toggle) } }
 
         // 总览打开时有动画，位置稳定前多找几次
-        var cf = CGRect.zero
-        guard await waitUntil(3, { if let f = card(name, in: host) { cf = f; return true }; return false }) else {
+        let notFound = VDRecError("ego 的空间总览里找不到「\(name)」的卡片")
+        guard await waitUntil(3, { cardElement(name, in: host) != nil }) else {
             closeOverview()
-            throw VDRecError("ego 的空间总览里找不到「\(name)」的卡片")
+            throw notFound
         }
         try? await Task.sleep(nanoseconds: 300_000_000)
-        cf = card(name, in: host) ?? cf
+        // 悬停按钮和卡片挂在同一个父节点下。读整个窗口的无障碍树很慢（空间多时上百个节点，
+        // 虚拟机里一遍 6 秒多，12-04 实测），之后只读卡片和这个父节点
+        guard let el = cardElement(name, in: host), var cf = AX.frame(el),
+              let container = AX.value(el, kAXParentAttribute, as: AXUIElement.self) else {
+            closeOverview()
+            throw notFound
+        }
 
-        // 空间多时卡片排在总览下面，看不见就悬停不到：先把指针放到窗口中间往下滚，直到卡片顶上露出来
+        // 空间多时卡片排在总览下面，看不见就悬停不到：把焦点放到卡片上，ego 会把它滚进来。
+        // （只发给 ego 的滚轮事件它不认，滚动区域也没有辅助功能动作，12-04 虚拟机实测）
         let hostFrame = AX.frame(host) ?? cf
-        let savedMouse = CGEvent(source: nil)?.location ?? .zero
+        let pid = app()?.processIdentifier ?? 0
+        let wn = windowNumber(hostFrame, pid: pid)
         let top = hostFrame.minY + 60, bottom = hostFrame.maxY - 12
-        for _ in 0..<8 where cf.minY < top || cf.minY + 70 > bottom {
-            moveMouse(to: CGPoint(x: hostFrame.midX, y: hostFrame.midY))
-            scroll(by: -(cf.minY - (top + 40)))
-            try? await Task.sleep(nanoseconds: 400_000_000)
-            guard let f = card(name, in: host) else { break }
-            cf = f
+        if cf.minY < top || cf.minY + 70 > bottom {
+            AX.set(el, kAXFocusedAttribute, kCFBooleanTrue)
+            _ = await waitUntil(1) {
+                if let f = AX.frame(el) { cf = f }
+                return cf.minY >= top && cf.minY + 70 <= bottom
+            }
         }
 
         // 悬停在卡片上部：按钮在顶上一排，卡片在下一排时下半截可能出了窗口
         let hoverY = max(cf.minY + 12, min(cf.minY + 60, bottom))
-        moveMouse(to: CGPoint(x: cf.midX, y: hoverY))
-        var openButton: AXUIElement?
-        _ = await waitUntil(2) {
-            // 悬停后卡片顶上一排出现：固定、在新窗口打开、关闭
-            let row = AX.all(in: host) { e in
+        let target = CGPoint(x: cf.midX, y: hoverY)
+        // 指针不在宿主窗口上时只能真的挪过去，按下按钮就放回去
+        var moved = !hostFrame.contains(pointer)
+        if moved { moveMouse(to: target) } else { await hover(target, pid: pid, window: wn) }
+        // 悬停后卡片顶上一排出现：固定、在新窗口打开、关闭
+        func openInNewWindow() -> AXUIElement? {
+            let row = AX.children(container).filter { e in
                 guard AX.role(e) == "AXButton", let f = AX.frame(e) else { return false }
                 return cf.contains(f) && f.width < 64 && f.minY < cf.minY + 40
             }.sorted { (AX.frame($0)?.minX ?? 0) < (AX.frame($1)?.minX ?? 0) }
-            guard row.count >= 2 else { return false }
-            openButton = row.first { AX.title($0).localizedCaseInsensitiveContains("new window") } ?? row[row.count - 2]
-            return true
+            guard row.count >= 2 else { return nil }
+            return row.first { AX.title($0).localizedCaseInsensitiveContains("new window") } ?? row[row.count - 2]
+        }
+        var openButton: AXUIElement?
+        for attempt in 0..<2 {
+            // 只发给 ego 的悬停没生效（比如指针那里盖着别的浮窗），第二次真的挪过去
+            if attempt > 0 { moved = true; moveMouse(to: target) }
+            _ = await waitUntil(1.2) { openButton = openInNewWindow(); return openButton != nil }
+            if openButton != nil { break }
         }
         guard let openButton else {
-            moveMouse(to: savedMouse)
+            if moved { moveMouse(to: pointer) }
             closeOverview()
             throw VDRecError("「\(name)」的卡片上没出现「在新窗口打开」按钮")
         }
 
-        // 按钮只在悬停时存在，所以指针要等新窗口出来后再挪回去
         AX.press(openButton)
+        if moved { moveMouse(to: pointer) }
         var revealed: AXUIElement?
         _ = await waitUntil(8) { revealed = window(titled: name); return revealed != nil }
-        moveMouse(to: savedMouse)
         closeOverview()  // 原窗口里的总览是我们打开的就关上
         guard let revealed else { throw VDRecError("「\(name)」没能开成独立窗口") }
         return revealed

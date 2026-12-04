@@ -23,6 +23,8 @@ enum Changelog {
         ReleaseNote(version: "0.2.2", month: 12, day: 4, items: [
             .init(title: "更新后告诉你改了什么",
                   detail: "装好新版本后，菜单栏面板顶上会提示，点开就能看这一版改了什么；设置里的「更新记录」随时能看全部。"),
+            .init(title: "录藏着的空间时少动你的指针",
+                  detail: "你的指针停在 ego 窗口上时一点不动；不在的话只借半秒左右，马上放回原处。"),
         ]),
         ReleaseNote(version: "0.2.1", month: 12, day: 4, items: [
             .init(title: "ego 的空间总览开着时也能录",

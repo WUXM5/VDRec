@@ -42,7 +42,7 @@ Always pass `-s laptop` unless the user names a size. It makes the recorded wind
 
 ## What the user will notice
 
-- When the space is not open on screen, VDRec opens it in its own window: it brings an ego window to the front, opens ego's Spaces overview there, moves the mouse pointer over the space's card, clicks "Open Space in new window", closes the overview, and switches back to the app that was in front. This takes one to two seconds. Mention it to the user before the first recording.
+- When the space is not open on screen, VDRec opens it in its own window: it brings an ego window to the front, opens ego's Spaces overview there, hovers over the space's card, clicks "Open Space in new window", closes the overview, and switches back to the app that was in front. This takes about a second. If the user's pointer is over one of their own ego windows, it doesn't move; otherwise it jumps to the card and back in about half a second. Mention it to the user before the first recording.
 - After `stop`, a window VDRec opened this way is put back and minimized to the Dock.
 - The menu bar icon turns red while recording.
 

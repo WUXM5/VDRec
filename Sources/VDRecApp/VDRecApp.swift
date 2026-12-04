@@ -24,7 +24,10 @@ struct VDRecApp: App {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
-        MainActor.assumeIsolated { AppModel.shared.launch() }
+        MainActor.assumeIsolated {
+            AppModel.shared.launch()
+            AppUpdater.shared.start()
+        }
     }
 }
 

@@ -14,5 +14,9 @@
     <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
+    <!-- 不声明的话 Sparkle 的窗口是英文 -->
+    <key>CFBundleLocalizations</key><array><string>zh-Hans</string></array>
+    <key>SUPublicEDKey</key><string>qdueV5kAaUwkf1mWhysi3TZUG8bAsugyZ2lCFlD9HDA=</string>
+    <key>SUVerifyUpdateBeforeExtraction</key><true/>
 </dict>
 </plist>

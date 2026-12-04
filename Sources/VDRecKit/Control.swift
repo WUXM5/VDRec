@@ -2,7 +2,7 @@ import Foundation
 
 /// App 和命令行之间的本地通信：Unix 套接字，一次连接一问一答，各一行 JSON。
 public enum Control {
-    public static let bundleID = "dev.vdrec.app"
+    public static let bundleID = "io.github.wuxm5.vdrec"
 
     public static var socketPath: String {
         FileManager.default.homeDirectoryForCurrentUser

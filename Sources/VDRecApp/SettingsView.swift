@@ -51,6 +51,13 @@ struct SettingsView: View {
                 permission("屏幕录制", m.screenOK) { m.requestScreen() }
                 permission("辅助功能", m.axOK) { m.requestAccessibility() }
             }
+
+            Section("更新") {
+                LabeledContent("版本", value: AppUpdater.version)
+                if AppUpdater.enabled {
+                    Button("检查更新…") { AppUpdater.shared.checkForUpdates() }
+                }
+            }
         }
         .formStyle(.grouped)
         .frame(width: 440)
@@ -58,6 +65,7 @@ struct SettingsView: View {
         .onAppear {
             m.refreshPermissions()
             m.refreshAgentStatus()
+            AppUpdater.shared.personHere()
         }
     }
 

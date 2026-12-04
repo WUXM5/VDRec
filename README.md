@@ -16,7 +16,7 @@ The app's interface is in Simplified Chinese for now.
 ## Install
 
 1. Download the DMG from [Releases](../../releases) and drag VDRec into Applications.
-2. VDRec is not notarized. The first time, right-click VDRec in Applications and choose Open, or run `xattr -dr com.apple.quarantine /Applications/VDRec.app`.
+2. VDRec is not notarized, so macOS blocks the first launch. Run `xattr -dr com.apple.quarantine /Applications/VDRec.app`, or try to open it once and then allow it in System Settings → Privacy & Security.
 3. Click the menu bar icon and grant Screen Recording and Accessibility, then quit and reopen VDRec.
 4. On the first recording, macOS asks whether VDRec may bypass the system window picker. Allow it.
 
@@ -39,6 +39,12 @@ vdrec list                           # ego windows on screen and ego task spaces
 
 Each command prints one line of JSON. On failure it has `"ok": false` and an `error`, and exits with code 1. If VDRec isn't running, the command opens it. The full instructions for agents are in [Resources/SKILL.md](Resources/SKILL.md).
 
+## Updates
+
+VDRec checks for a new version every hour and downloads it in the background ([Sparkle](https://sparkle-project.org)). When one is ready, it asks before installing, at a moment that doesn't get in your way: when you open Settings, or after five minutes without keyboard or mouse input. It never asks or restarts during a recording. You can also check by hand in Settings.
+
+Releases are always signed with the same certificate, so macOS keeps the Screen Recording and Accessibility permissions across updates.
+
 ## How it works
 
 - **Recording one window.** The private CoreGraphics class `CGVirtualDisplay` creates a HiDPI display 80 points taller than the window. VDRec moves and resizes the window with the Accessibility API, then ScreenCaptureKit records only ego lite, cropped to the window, and `SCRecordingOutput` writes H.264. When you stop, the window goes back to where it was and the display is removed. The window stays on a real display the whole time, so ego keeps drawing its effects at full frame rate.
@@ -50,7 +56,7 @@ Each command prints one line of JSON. On failure it has `"ok": false` and an `er
 
 - `CGVirtualDisplay` is a private API and may stop working after a macOS update.
 - Opening hidden spaces depends on the labels and layout of ego lite's interface.
-- VDRec is ad-hoc signed and not notarized. After an update, macOS may ask for Screen Recording permission again.
+- VDRec is signed with a self-signed certificate, not a Developer ID, and is not notarized.
 - Files are large: the video is twice the window size, encoded as H.264 at a bitrate macOS picks.
 - While recording, the window is on the virtual display, so you won't see it on your own screens.
 
@@ -62,6 +68,8 @@ Requires the Xcode command line tools (Swift 6).
 bash scripts/build-app.sh   # dist/VDRec.app and dist/VDRec-<version>.dmg (arm64 + x86_64)
 ```
 
+A build you make yourself is ad-hoc signed unless `VDREC_SIGN_IDENTITY` names a code signing certificate in your keychain, so macOS asks for the permissions again after every rebuild. It doesn't update itself: only release builds set `VDREC_UPDATE_FEED`.
+
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The app bundles [Sparkle](https://github.com/sparkle-project/Sparkle), which has its own MIT license (`Contents/Resources/LICENSE-Sparkle.txt`).

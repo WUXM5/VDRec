@@ -53,9 +53,13 @@ struct SettingsView: View {
             }
 
             Section("更新") {
-                LabeledContent("版本", value: AppUpdater.version)
-                if AppUpdater.enabled {
-                    Button("检查更新…") { AppUpdater.shared.checkForUpdates() }
+                LabeledContent("版本") {
+                    HStack {
+                        Text(AppUpdater.version).foregroundStyle(.secondary)
+                        if AppUpdater.enabled {
+                            Button("检查更新…") { AppUpdater.shared.checkForUpdates() }
+                        }
+                    }
                 }
             }
         }

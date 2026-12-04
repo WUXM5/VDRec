@@ -83,20 +83,41 @@ public enum Ego {
         AX.all(in: window) { AX.role($0) == "AXStaticText" && AX.text($0) == name }
     }
 
-    /// 总览开着时，名字下面有一张卡片
-    static func overviewShowsCard(_ name: String, in window: AXUIElement) -> Bool {
-        let cards = AX.all(in: window) { e in
-            AX.role(e) == "AXButton" && (AX.frame(e).map { $0.width > 100 && $0.height > 60 } ?? false)
+    /// 总览里的卡片（大按钮）。总览关着时没有。
+    static func cards(in window: AXUIElement) -> [CGRect] {
+        AX.all(in: window) { e in
+            guard AX.role(e) == "AXButton", let f = AX.frame(e) else { return false }
+            return f.width > 100 && f.height > 60
         }.compactMap { AX.frame($0) }
-        return labels(name, in: window).contains { l in
-            guard let lf = AX.frame(l) else { return false }
-            return cards.contains { lf.minY - $0.maxY > -4 && lf.minY - $0.maxY < 40 }
+    }
+
+    static func overviewOpen(_ window: AXUIElement) -> Bool { !cards(in: window).isEmpty }
+
+    /// 这个空间的卡片：名字正上方的大按钮。同名的文字不止一处（藏着的 agent 空间自己的控制条里也有），
+    /// 逐个看哪个正上方有卡片。
+    static func card(_ name: String, in window: AXUIElement) -> CGRect? {
+        let cards = cards(in: window)
+        for l in labels(name, in: window) {
+            guard let lf = AX.frame(l) else { continue }
+            if let f = cards.first(where: { f in
+                let gap = lf.minY - f.maxY
+                return gap > -4 && gap < 40 && f.minX <= lf.minX + 2 && f.maxX >= lf.maxX - 2
+            }) { return f }
         }
+        return nil
     }
 
     /// 合成鼠标移动（真的会挪指针）。每个合成事件都清掉修饰键，免得继承当前按着的键。
     static func moveMouse(to p: CGPoint) {
         guard let e = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left) else { return }
+        e.flags = []
+        e.post(tap: .cghidEventTap)
+    }
+
+    /// 在指针所在处滚动，按像素；负数往下滚。
+    static func scroll(by dy: CGFloat) {
+        guard let e = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+                              wheel1: Int32(dy.rounded()), wheel2: 0, wheel3: 0) else { return }
         e.flags = []
         e.post(tap: .cghidEventTap)
     }
@@ -128,42 +149,35 @@ public enum Ego {
         AXUIElementPerformAction(host, kAXRaiseAction as CFString)
         try? await Task.sleep(nanoseconds: 300_000_000)
 
-        AX.press(toggle)
-        guard await waitUntil(3, { !labels(name, in: host).isEmpty }) else {
-            AX.press(toggle)
-            throw VDRecError("ego 的空间总览里没有「\(name)」")
-        }
+        // 用户可能自己开着总览：开着就直接用、用完不关；关着才打开、用完关上。
+        // （按钮是开关，总览开着时再按一下就关了，读到的还是关之前的卡片，悬停落空。12-04 本机实际出过）
+        let wasOpen = overviewOpen(host)
+        if !wasOpen { AX.press(toggle) }
+        func closeOverview() { if !wasOpen, overviewOpen(host) { AX.press(toggle) } }
 
-        // 卡片是名字正上方的大按钮。同名的文字不止一处（藏着的 agent 空间自己的控制条里也有），
-        // 逐个看哪个正上方有卡片。总览打开时有动画，位置稳定前多找几次
+        // 总览打开时有动画，位置稳定前多找几次
         var cf = CGRect.zero
-        let found = await waitUntil(3) {
-            let cards = AX.all(in: host) { e in
-                guard AX.role(e) == "AXButton", let f = AX.frame(e) else { return false }
-                return f.width > 100 && f.height > 60
-            }.compactMap { AX.frame($0) }
-            for l in labels(name, in: host) {
-                guard let lf = AX.frame(l) else { continue }
-                if let f = cards.first(where: { f in
-                    let gap = lf.minY - f.maxY
-                    return gap > -4 && gap < 40 && f.minX <= lf.minX + 2 && f.maxX >= lf.maxX - 2
-                }) {
-                    cf = f
-                    return true
-                }
-            }
-            return false
-        }
-        guard found else {
-            AX.press(toggle)
-            throw VDRecError("找不到「\(name)」的卡片")
+        guard await waitUntil(3, { if let f = card(name, in: host) { cf = f; return true }; return false }) else {
+            closeOverview()
+            throw VDRecError("ego 的空间总览里找不到「\(name)」的卡片")
         }
         try? await Task.sleep(nanoseconds: 300_000_000)
+        cf = card(name, in: host) ?? cf
+
+        // 空间多时卡片排在总览下面，看不见就悬停不到：先把指针放到窗口中间往下滚，直到卡片顶上露出来
+        let hostFrame = AX.frame(host) ?? cf
+        let savedMouse = CGEvent(source: nil)?.location ?? .zero
+        let top = hostFrame.minY + 60, bottom = hostFrame.maxY - 12
+        for _ in 0..<8 where cf.minY < top || cf.minY + 70 > bottom {
+            moveMouse(to: CGPoint(x: hostFrame.midX, y: hostFrame.midY))
+            scroll(by: -(cf.minY - (top + 40)))
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard let f = card(name, in: host) else { break }
+            cf = f
+        }
 
         // 悬停在卡片上部：按钮在顶上一排，卡片在下一排时下半截可能出了窗口
-        let hostFrame = AX.frame(host) ?? cf
-        let hoverY = max(cf.minY + 12, min(cf.minY + 60, hostFrame.maxY - 12))
-        let savedMouse = CGEvent(source: nil)?.location ?? .zero
+        let hoverY = max(cf.minY + 12, min(cf.minY + 60, bottom))
         moveMouse(to: CGPoint(x: cf.midX, y: hoverY))
         var openButton: AXUIElement?
         _ = await waitUntil(2) {
@@ -178,7 +192,7 @@ public enum Ego {
         }
         guard let openButton else {
             moveMouse(to: savedMouse)
-            AX.press(toggle)
+            closeOverview()
             throw VDRecError("「\(name)」的卡片上没出现「在新窗口打开」按钮")
         }
 
@@ -187,7 +201,7 @@ public enum Ego {
         var revealed: AXUIElement?
         _ = await waitUntil(8) { revealed = window(titled: name); return revealed != nil }
         moveMouse(to: savedMouse)
-        if overviewShowsCard(name, in: host) { AX.press(toggle) }  // 关掉原窗口里的总览
+        closeOverview()  // 原窗口里的总览是我们打开的就关上
         guard let revealed else { throw VDRecError("「\(name)」没能开成独立窗口") }
         return revealed
     }

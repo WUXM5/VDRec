@@ -8,8 +8,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-VERSION=0.2.0
-BUILD=4
+VERSION=0.2.1
+BUILD=5
 BUNDLE_ID="${VDREC_BUNDLE_ID:-io.github.wuxm5.vdrec}"
 SIGN="${VDREC_SIGN_IDENTITY:--}"
 ARCHS=(--arch arm64 --arch x86_64)

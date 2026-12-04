@@ -4,6 +4,7 @@ import VDRecKit
 
 struct SettingsView: View {
     @EnvironmentObject var m: AppModel
+    @Environment(\.openWindow) private var openWindow
     @State private var agentNote: String?
 
     var body: some View {
@@ -56,6 +57,7 @@ struct SettingsView: View {
                 LabeledContent("版本") {
                     HStack {
                         Text(AppUpdater.version).foregroundStyle(.secondary)
+                        Button("更新记录…") { showChangelog(update: false) }
                         if AppUpdater.enabled {
                             Button("检查更新…") { AppUpdater.shared.checkForUpdates() }
                         }
@@ -70,7 +72,14 @@ struct SettingsView: View {
             m.refreshPermissions()
             m.refreshAgentStatus()
             AppUpdater.shared.personHere()
+            if ChangelogModel.shared.pending != nil { showChangelog(update: true) }
         }
+    }
+
+    func showChangelog(update: Bool) {
+        if update { ChangelogModel.shared.showUpdate() } else { ChangelogModel.shared.showAll() }
+        NSApp.activate()
+        openWindow(id: "changelog")
     }
 
     func sizeLabel(_ s: String) -> String {

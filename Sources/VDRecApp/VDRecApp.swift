@@ -19,12 +19,18 @@ struct VDRecApp: App {
             SettingsView().environmentObject(model)
         }
         .windowResizability(.contentSize)
+
+        Window("更新说明", id: "changelog") {
+            ChangelogView()
+        }
+        .windowResizability(.contentSize)
     }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         MainActor.assumeIsolated {
+            ChangelogModel.shared.launch()
             AppModel.shared.launch()
             AppUpdater.shared.start()
         }

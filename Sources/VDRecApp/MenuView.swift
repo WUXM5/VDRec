@@ -9,6 +9,7 @@ struct MenuView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            ChangelogHint()
             if let info = m.recording {
                 RecordingRow(info: info, byAgent: m.byAgent, busy: m.busy) { m.stopRecording() }
             } else {

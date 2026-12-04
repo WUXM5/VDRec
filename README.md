@@ -43,6 +43,8 @@ Each command prints one line of JSON. On failure it has `"ok": false` and an `er
 
 VDRec checks for a new version every hour and downloads it in the background ([Sparkle](https://sparkle-project.org)). When one is ready, it asks before installing, at a moment that doesn't get in your way: when you open Settings, or after five minutes without keyboard or mouse input. It never asks or restarts during a recording. You can also check by hand in Settings.
 
+After an update, the menu bar panel shows a line at the top; click it to see what changed. Settings → 更新记录… lists every version.
+
 Releases are always signed with the same certificate, so macOS keeps the Screen Recording and Accessibility permissions across updates.
 
 ## How it works

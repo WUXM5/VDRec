@@ -3,12 +3,14 @@ import AVFoundation
 import ScreenCaptureKit
 
 public enum RecordTarget: Sendable {
-    /// 屏幕上标题包含这段文字的 ego 窗口
-    case window(String)
+    /// 任意应用的一个窗口
+    case window(WindowQuery)
     /// 名字是这个的 ego 任务空间；没人在看时会自动开成独立窗口
     case space(String)
     /// ego-browser 里的空间 id
     case spaceID(Int)
+    /// 一块常驻的虚拟屏（vdrec screen create 建的），录它的整块画面
+    case screen(String)
 }
 
 public struct RecordOptions: Sendable {
@@ -16,26 +18,45 @@ public struct RecordOptions: Sendable {
     public var height: Int
     public var fps: Int
     public var cursor: Bool
-    public var output: URL
+    public var hevc: Bool
+    /// 视频像素是画面点数的几倍：2 或 1
+    public var scale: Int
+    /// 录进被录应用的声音
+    public var audio: Bool
+    /// 没指定 output 时存进 folder，按录的对象起名
+    public var output: URL?
+    public var folder: URL
     public var duration: Double?
 
-    public init(width: Int, height: Int, fps: Int, cursor: Bool, output: URL, duration: Double?) {
+    public init(width: Int, height: Int, fps: Int, cursor: Bool, hevc: Bool, scale: Int, audio: Bool,
+                output: URL?, folder: URL, duration: Double?) {
         self.width = width
         self.height = height
         self.fps = fps
         self.cursor = cursor
+        self.hevc = hevc
+        self.scale = scale
+        self.audio = audio
         self.output = output
+        self.folder = folder
         self.duration = duration
     }
 }
 
-public struct RecordingInfo: Sendable {
+public struct RecordingInfo: Sendable, Identifiable, Equatable {
+    /// "r1"、"r2"…：同时录几段时靠它区分
+    public let id: String
     public let target: String
     public let output: URL
     public let startedAt: Date
+    /// 录的是哪块常驻虚拟屏；录单个窗口时为 nil
+    public let screen: String?
+    /// 画面大小（点）
+    public let size: CGSize
 }
 
 public struct RecordingResult: Sendable {
+    public let id: String
     public let output: URL
     public let seconds: Double
     public let width: Int
@@ -43,180 +64,443 @@ public struct RecordingResult: Sendable {
     public let bytes: Int64
 }
 
-/// 一次只录一个窗口：建虚拟屏 → 把窗口挪过去调成指定大小 → 只录这个窗口的区域 → 停止后放回。
+/// 一块常驻的虚拟屏（vdrec screen list 返回的一项）。
+public struct ScreenInfo: Codable, Sendable, Identifiable, Equatable {
+    /// "s1"、"s2"…
+    public let id: String
+    /// 画面大小（点），如 "1920x1080"
+    public let size: String
+    /// 画面左上角在全局坐标里的位置：自己把窗口开到这块屏上时用
+    public let origin: [Int]
+    /// 摆在上面的窗口编号
+    public let windows: [Int]
+    /// 正在录它的那一段的 id
+    public let recording: String?
+}
+
+/// 录制都在虚拟屏上进行：
+/// - 录一个窗口：建一块临时虚拟屏 → 把窗口挪过去调成指定大小 → 只录这个应用在窗口区域里的画面 → 停止后放回、移除虚拟屏。
+/// - 几个窗口一起录：临时虚拟屏上并排摆好，录整块画面。
+/// - 常驻虚拟屏：先建好、摆好窗口，再录整块画面；录完屏还在，要自己移除。
+/// 可以同时录几段，各用各的虚拟屏。开始、停止、摆窗口这些操作排队一个个做（开 ego 的藏着的空间要动前台和指针，不能交叉）。
 @MainActor
 public final class Recorder {
-    public private(set) var info: RecordingInfo?
-    /// 窗口没了、到了 -t 设定的时长、或系统中断录制时，自动停止后回调。
-    public var onAutoStop: ((Result<RecordingResult, Error>) -> Void)?
-    private var session: Session?
+    /// 录制或虚拟屏有变化
+    public var onChange: (() -> Void)?
+    /// 窗口没了、到了设定的时长、或系统中断录制时，自动停止后回调。
+    public var onAutoStop: ((RecordingInfo, Result<RecordingResult, Error>) -> Void)?
+    /// 正在做、排着队的操作数
+    public private(set) var pending = 0 { didSet { onChange?() } }
+
+    private var sessions: [Session] = [] { didSet { onChange?() } }
+    private var stages: [Stage] = [] { didSet { onChange?() } }
+    private var lastRecording = 0
+    private var lastScreen = 0
+    private var tail: Task<Void, Never>?
+
+    /// 一块虚拟屏和摆在上面的窗口
+    private final class Stage {
+        let id: String
+        let display: VirtualScreen
+        /// 画面区域（全局坐标）：菜单栏以下、宽高是要的大小
+        let area: CGRect
+        /// 跟着一段录制建的，录完就移除；不出现在 screens 里
+        let temporary: Bool
+        var placed: [Placed] = []
+
+        init(id: String, display: VirtualScreen, area: CGRect, temporary: Bool) {
+            self.id = id
+            self.display = display
+            self.area = area
+            self.temporary = temporary
+        }
+    }
+
+    private struct Placed {
+        let window: AXUIElement
+        let id: Int
+        let original: CGRect
+        /// 自动开出来的、或原本收在程序坞里的窗口，放回后收进程序坞
+        let minimizeAfter: Bool
+    }
 
     private final class Session {
-        let window: AXUIElement
-        let originalFrame: CGRect
-        let revealed: Bool
-        let screen: VirtualScreen
+        let info: RecordingInfo
+        let stage: Stage
+        /// 录单个窗口时盯着它：窗口没了就自动停
+        let window: AXUIElement?
         let stream: SCStream
         let delegate: StreamDelegate
-        let info: RecordingInfo
+        let source: PreviewSource
         var watchdog: Task<Void, Never>?
 
-        init(window: AXUIElement, originalFrame: CGRect, revealed: Bool, screen: VirtualScreen,
-             stream: SCStream, delegate: StreamDelegate, info: RecordingInfo) {
+        init(info: RecordingInfo, stage: Stage, window: AXUIElement?, stream: SCStream, delegate: StreamDelegate, source: PreviewSource) {
+            self.info = info
+            self.stage = stage
             self.window = window
-            self.originalFrame = originalFrame
-            self.revealed = revealed
-            self.screen = screen
             self.stream = stream
             self.delegate = delegate
-            self.info = info
+            self.source = source
         }
     }
 
     public init() {}
 
-    public func start(_ target: RecordTarget, _ o: RecordOptions) async throws -> RecordingInfo {
-        if let info { throw VDRecError("已经在录「\(info.target)」了") }
-        guard AXIsProcessTrusted() else { throw VDRecError("VDRec 还没有「辅助功能」权限，请在 系统设置 → 隐私与安全性 → 辅助功能 里打开 VDRec") }
-        guard CGPreflightScreenCaptureAccess() else { throw VDRecError("VDRec 还没有「屏幕录制」权限，请在 系统设置 → 隐私与安全性 → 屏幕与系统录音 里打开 VDRec，然后重开 VDRec") }
-        guard !FileManager.default.fileExists(atPath: o.output.path) else { throw VDRecError("输出文件已存在：\(o.output.path)") }
-        guard let app = Ego.app() else { throw VDRecError("ego lite 没在运行") }
-        try FileManager.default.createDirectory(at: o.output.deletingLastPathComponent(), withIntermediateDirectories: true)
+    public var recordings: [RecordingInfo] { sessions.map(\.info) }
 
-        let (window, opened) = try await resolve(target)
-        let name = AX.title(window)
-        let wasMinimized = AX.value(window, kAXMinimizedAttribute, as: Bool.self) == true
-        // 自动开出来的、或原本收在程序坞里的窗口，录完都收回程序坞
-        let revealed = opened || wasMinimized
-        if wasMinimized {
-            // 上次录完收进程序坞的窗口，先放出来
-            AX.set(window, kAXMinimizedAttribute, kCFBooleanFalse)
-            _ = await waitUntil(3) { AX.value(window, kAXMinimizedAttribute, as: Bool.self) != true }
-            try? await Task.sleep(nanoseconds: 500_000_000)
+    public var screens: [ScreenInfo] { stages.filter { !$0.temporary }.map(info) }
+
+    /// 没有在录的、也没有虚拟屏
+    public var idle: Bool { sessions.isEmpty && stages.isEmpty }
+
+    /// 已经在某块虚拟屏上（在录或摆着）的窗口编号
+    public var busyWindows: Set<Int> { Set(stages.flatMap { $0.placed.map(\.id) }) }
+
+    private func info(_ s: Stage) -> ScreenInfo {
+        ScreenInfo(id: s.id, size: "\(Int(s.area.width))x\(Int(s.area.height))", origin: [Int(s.area.minX), Int(s.area.minY)],
+                   windows: s.placed.map(\.id), recording: sessions.first { $0.stage === s }?.info.id)
+    }
+
+    // MARK: 对外的操作
+
+    /// 开始录。一个对象：录这个窗口（或这块常驻虚拟屏）；几个窗口：并排摆在一块临时虚拟屏上一起录。
+    public func start(_ targets: [RecordTarget], _ o: RecordOptions) async throws -> RecordingInfo {
+        try await exclusive { try await self.begin(targets, o) }
+    }
+
+    public func stop(_ id: String) async throws -> RecordingResult {
+        try await exclusive { try await self.end(id) }
+    }
+
+    /// 建一块常驻的虚拟屏。
+    public func createScreen(width: Int, height: Int) async throws -> ScreenInfo {
+        try await exclusive {
+            let stage = try await self.makeStage(width: width, height: height, temporary: false)
+            return self.info(stage)
         }
-        guard let originalFrame = AX.frame(window) else { throw VDRecError("读不到窗口「\(name)」的位置") }
-        if AX.value(window, "AXFullScreen", as: Bool.self) == true {
-            AX.set(window, "AXFullScreen", kCFBooleanFalse)
-            _ = await waitUntil(5) { AX.value(window, "AXFullScreen", as: Bool.self) != true }
-            try? await Task.sleep(nanoseconds: 800_000_000)
+    }
+
+    /// 把一个窗口摆到常驻虚拟屏上。cell 是相对画面左上角的位置和大小（点），nil 表示占满画面。
+    /// 已经在这块屏上的窗口再摆一次就是换位置。
+    public func place(_ target: RecordTarget, on id: String, at cell: CGRect?) async throws -> ScreenInfo {
+        try await exclusive {
+            try self.checkAccessibility()
+            let stage = try self.screen(id)
+            let (window, opened) = try await self.resolve(target)
+            do {
+                _ = try await self.put(window, on: stage, at: cell, opened: opened)
+            } catch {
+                if let i = stage.placed.firstIndex(where: { CFEqual($0.window, window) }) {
+                    await self.restore(stage.placed.remove(at: i))
+                } else if opened {
+                    AX.set(window, kAXMinimizedAttribute, kCFBooleanTrue)
+                }
+                throw error
+            }
+            return self.info(stage)
+        }
+    }
+
+    /// 移除常驻虚拟屏，上面的窗口放回原处。
+    public func removeScreen(_ id: String) async throws {
+        try await exclusive {
+            let stage = try self.screen(id)
+            if let s = self.sessions.first(where: { $0.stage === stage }) {
+                throw VDRecError(L("虚拟屏 \(id) 正在录（\(s.info.id)），先停止录制", "Screen \(id) is being recorded (\(s.info.id)); stop that recording first"))
+            }
+            await self.remove(stage)
+        }
+    }
+
+    /// 预览用：这段录制或这块常驻虚拟屏的画面来源。
+    public func previewSource(_ id: String) async throws -> PreviewSource {
+        if let s = sessions.first(where: { $0.info.id == id }) { return s.source }
+        let stage = try screen(id)
+        let (filter, bounds) = try await filter(stage, pid: nil)
+        return PreviewSource(filter: filter, rect: stage.area.offsetBy(dx: -bounds.minX, dy: -bounds.minY), size: stage.area.size)
+    }
+
+    /// 退出前：停掉所有录制（视频照常存好），窗口都放回原处，移除所有虚拟屏。
+    public func shutdown() async {
+        _ = try? await exclusive {
+            for s in self.sessions { _ = try? await self.end(s.info.id) }
+            for stage in self.stages { await self.remove(stage) }
+        }
+    }
+
+    // MARK: 排队
+
+    private func exclusive<T: Sendable>(_ body: @escaping @MainActor () async throws -> T) async throws -> T {
+        let previous = tail
+        pending += 1
+        let task = Task { @MainActor () async throws -> T in
+            await previous?.value
+            defer { self.pending -= 1 }
+            return try await body()
+        }
+        tail = Task { @MainActor in _ = try? await task.value }
+        return try await task.value
+    }
+
+    // MARK: 开始、停止
+
+    private func checkAccessibility() throws {
+        guard AXIsProcessTrusted() else {
+            throw VDRecError(L("VDRec 还没有「辅助功能」权限，请在 系统设置 → 隐私与安全性 → 辅助功能 里打开 VDRec",
+                               "VDRec does not have the Accessibility permission. Turn it on in System Settings → Privacy & Security → Accessibility"))
+        }
+    }
+
+    private func begin(_ targets: [RecordTarget], _ o: RecordOptions) async throws -> RecordingInfo {
+        try checkAccessibility()
+        guard CGPreflightScreenCaptureAccess() else {
+            throw VDRecError(L("VDRec 还没有「屏幕录制」权限，请在 系统设置 → 隐私与安全性 → 屏幕与系统录音 里打开 VDRec，然后重开 VDRec",
+                               "VDRec does not have the Screen Recording permission. Turn it on in System Settings → Privacy & Security → Screen & System Audio Recording, then reopen VDRec"))
+        }
+        if let out = o.output, FileManager.default.fileExists(atPath: out.path) {
+            throw VDRecError(L("输出文件已存在：\(out.path)", "The output file already exists: \(out.path)"))
         }
 
-        // 虚拟屏比窗口高 80 点，留给它自己的菜单栏
-        let screen = try await VirtualScreen(width: o.width, height: o.height + 80)
+        // 录常驻虚拟屏的整块画面
+        if targets.count == 1, case .screen(let id) = targets[0] {
+            let stage = try screen(id)
+            if let s = sessions.first(where: { $0.stage === stage }) {
+                throw VDRecError(L("虚拟屏 \(id) 已经在录了（\(s.info.id)）", "Screen \(id) is already being recorded (\(s.info.id))"))
+            }
+            return try await record(stage, window: nil, rect: stage.area, name: L("虚拟屏 \(id)", "Screen \(id)"), o)
+        }
+
+        // 先把窗口都找到（藏着的 ego 空间在这一步开成窗口），再建虚拟屏
+        var found: [(window: AXUIElement, opened: Bool)] = []
+        var stage: Stage?
         do {
-            let bounds = screen.bounds
-            let wanted = CGSize(width: o.width, height: o.height)
-            // 放到左上角，系统会把它推到菜单栏下面；以实际落下的位置为准
-            AX.setFrame(window, CGRect(origin: bounds.origin, size: wanted))
-            _ = await waitUntil(3) { AX.frame(window).map { bounds.contains($0) && $0.size == wanted } ?? false }
-            try? await Task.sleep(nanoseconds: 500_000_000)  // 等页面按新大小重排
-            guard let placed = AX.frame(window), bounds.contains(placed) else {
-                throw VDRecError("窗口没能移到虚拟屏上")
+            for t in targets { found.append(try await resolve(t)) }
+            let st = try await makeStage(width: o.width, height: o.height, temporary: true)
+            stage = st
+            if found.count == 1 {
+                let frame = try await put(found[0].window, on: st, at: nil, opened: found[0].opened)
+                let name = AX.title(found[0].window)
+                let pid = Windows.pid(of: found[0].window)
+                let shown = name.isEmpty ? (NSRunningApplication(processIdentifier: pid)?.localizedName ?? "window") : name
+                return try await record(st, window: found[0].window, rect: frame, name: shown, o)
             }
-
-            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-            guard let scDisplay = content.displays.first(where: { $0.displayID == screen.displayID }) else {
-                throw VDRecError("录制接口里找不到虚拟屏")
-            }
-            guard let scApp = content.applications.first(where: { $0.processID == app.processIdentifier }) else {
-                throw VDRecError("录制接口里找不到 ego lite")
-            }
-            let cfg = SCStreamConfiguration()
-            // 只录 ego 在虚拟屏上的窗口（含它弹出的菜单、气泡），菜单栏和桌面不录
-            cfg.sourceRect = placed.offsetBy(dx: -bounds.minX, dy: -bounds.minY)
-            cfg.width = Int(placed.width * screen.scale)
-            cfg.height = Int(placed.height * screen.scale)
-            cfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(o.fps))
-            cfg.showsCursor = o.cursor
-            let delegate = StreamDelegate()
-            let stream = SCStream(filter: SCContentFilter(display: scDisplay, including: [scApp], exceptingWindows: []),
-                                  configuration: cfg, delegate: delegate)
-            let rc = SCRecordingOutputConfiguration()
-            rc.outputURL = o.output
-            rc.outputFileType = o.output.pathExtension.lowercased() == "mov" ? .mov : .mp4
-            rc.videoCodecType = .h264
-            try stream.addRecordingOutput(SCRecordingOutput(configuration: rc, delegate: delegate))
-            try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
-                stream.startCapture { e in if let e { c.resume(throwing: e) } else { c.resume() } }
-            }
-
-            let info = RecordingInfo(target: name, output: o.output, startedAt: Date())
-            let s = Session(window: window, originalFrame: originalFrame, revealed: revealed, screen: screen,
-                            stream: stream, delegate: delegate, info: info)
-            session = s
-            self.info = info
-            s.watchdog = Task { [weak self] in await self?.watch(s, duration: o.duration) }
-            return info
+            let cells = Self.tile(found.count, in: st.area.size)
+            for (i, f) in found.enumerated() { _ = try await put(f.window, on: st, at: cells[i], opened: f.opened) }
+            let name = found.map { AX.title($0.window) }.filter { !$0.isEmpty }.joined(separator: " + ")
+            return try await record(st, window: nil, rect: st.area, name: name.isEmpty ? "windows" : name, o)
         } catch {
-            AX.setFrame(window, originalFrame)
-            if revealed { AX.set(window, kAXMinimizedAttribute, kCFBooleanTrue) }
-            screen.remove()
+            // 刚开出来、还没摆上虚拟屏的 ego 空间窗口，收回程序坞
+            for f in found where f.opened && stage?.placed.contains(where: { CFEqual($0.window, f.window) }) != true {
+                AX.set(f.window, kAXMinimizedAttribute, kCFBooleanTrue)
+            }
+            if let stage { await remove(stage) }
             throw error
         }
     }
 
-    public func stop() async throws -> RecordingResult {
-        guard let s = session else { throw VDRecError("现在没有在录") }
-        session = nil
-        info = nil
+    /// 开始录 stage 上 rect 这块区域（全局坐标）。window 不为 nil：只录这个窗口所属的应用，并盯着这个窗口。
+    private func record(_ stage: Stage, window: AXUIElement?, rect: CGRect, name: String, _ o: RecordOptions) async throws -> RecordingInfo {
+        let output = o.output ?? Self.defaultOutput(in: o.folder, name: name)
+        guard !FileManager.default.fileExists(atPath: output.path) else {
+            throw VDRecError(L("输出文件已存在：\(output.path)", "The output file already exists: \(output.path)"))
+        }
+        try FileManager.default.createDirectory(at: output.deletingLastPathComponent(), withIntermediateDirectories: true)
+
+        let (filter, bounds) = try await filter(stage, pid: window.map { Windows.pid(of: $0) })
+        let cfg = SCStreamConfiguration()
+        // 录单个窗口时只录这个应用在窗口区域里的画面（含它弹出的菜单、气泡），菜单栏和桌面不录
+        cfg.sourceRect = rect.offsetBy(dx: -bounds.minX, dy: -bounds.minY)
+        let k = o.scale == 1 ? 1 : stage.display.scale
+        // 视频编码要偶数宽高
+        cfg.width = Int(rect.width * k) & ~1
+        cfg.height = Int(rect.height * k) & ~1
+        cfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(o.fps))
+        cfg.showsCursor = o.cursor
+        cfg.capturesAudio = o.audio
+        let delegate = StreamDelegate()
+        let stream = SCStream(filter: filter, configuration: cfg, delegate: delegate)
+        let rc = SCRecordingOutputConfiguration()
+        rc.outputURL = output
+        rc.outputFileType = output.pathExtension.lowercased() == "mov" ? .mov : .mp4
+        rc.videoCodecType = o.hevc ? .hevc : .h264
+        try stream.addRecordingOutput(SCRecordingOutput(configuration: rc, delegate: delegate))
+        try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
+            stream.startCapture { e in if let e { c.resume(throwing: e) } else { c.resume() } }
+        }
+
+        lastRecording += 1
+        let info = RecordingInfo(id: "r\(lastRecording)", target: name, output: output, startedAt: Date(),
+                                 screen: stage.temporary ? nil : stage.id, size: rect.size)
+        let s = Session(info: info, stage: stage, window: window, stream: stream, delegate: delegate,
+                        source: PreviewSource(filter: filter, rect: cfg.sourceRect, size: rect.size))
+        sessions.append(s)
+        s.watchdog = Task { [weak self] in await self?.watch(s, duration: o.duration) }
+        return info
+    }
+
+    private func end(_ id: String) async throws -> RecordingResult {
+        guard let s = sessions.first(where: { $0.info.id == id }) else {
+            throw VDRecError(L("没有 id 为 \(id) 的录制", "No recording with id \(id)"))
+        }
+        sessions.removeAll { $0 === s }
         s.watchdog?.cancel()
         await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
             s.stream.stopCapture { _ in c.resume() }
         }
         await s.delegate.waitFinished()
-
-        // 先把窗口放回原处，再移除虚拟屏。自动开出来的 agent 窗口放回后收进程序坞，免得挡住屏幕
-        if AX.frame(s.window) != nil {
-            AX.setFrame(s.window, s.originalFrame)
-            _ = await waitUntil(2) { AX.frame(s.window).map { s.originalFrame.contains($0.origin) || $0.equalTo(s.originalFrame) } ?? true }
-            if s.revealed {
-                // 刚挪完时偶尔不响应，确认收进去了再走
-                for _ in 0..<3 where AX.value(s.window, kAXMinimizedAttribute, as: Bool.self) != true {
-                    try? await Task.sleep(nanoseconds: 300_000_000)
-                    AX.set(s.window, kAXMinimizedAttribute, kCFBooleanTrue)
-                    _ = await waitUntil(1) { AX.value(s.window, kAXMinimizedAttribute, as: Bool.self) == true }
-                }
-            }
-        }
-        s.screen.remove()
+        // 先把窗口放回原处，再移除虚拟屏
+        if s.stage.temporary { await remove(s.stage) }
         if let e = s.delegate.failure { throw e }
 
         let asset = AVURLAsset(url: s.info.output)
         let seconds = (try? await asset.load(.duration)).map { CMTimeGetSeconds($0) } ?? 0
         let size = (try? await asset.loadTracks(withMediaType: .video).first?.load(.naturalSize)) ?? .zero
         let bytes = ((try? FileManager.default.attributesOfItem(atPath: s.info.output.path))?[.size] as? NSNumber)?.int64Value ?? 0
-        return RecordingResult(output: s.info.output, seconds: seconds, width: Int(size.width), height: Int(size.height), bytes: bytes)
-    }
-
-    private func resolve(_ target: RecordTarget) async throws -> (AXUIElement, Bool) {
-        switch target {
-        case .window(let t):
-            guard let w = Ego.windows().first(where: { AX.title($0).localizedCaseInsensitiveContains(t) }) else {
-                throw VDRecError("屏幕上没有标题包含「\(t)」的 ego 窗口")
-            }
-            return (w, false)
-        case .space(let name):
-            if let w = Ego.window(titled: name) { return (w, false) }
-            return (try await Ego.reveal(space: name), true)
-        case .spaceID(let id):
-            guard let s = try await Ego.spaces().first(where: { $0.id == id }) else {
-                throw VDRecError("ego 里没有 id 为 \(id) 的空间")
-            }
-            return try await resolve(.space(s.name))
-        }
+        return RecordingResult(id: id, output: s.info.output, seconds: seconds, width: Int(size.width), height: Int(size.height), bytes: bytes)
     }
 
     /// 每秒看一次：窗口没了（比如 agent 结束了空间）、到时长、或系统中断，就自动停。
     private func watch(_ s: Session, duration: Double?) async {
         while !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 1_000_000_000)
-            guard session === s, !Task.isCancelled else { return }
+            guard sessions.contains(where: { $0 === s }), !Task.isCancelled else { return }
             let timeUp = duration.map { Date().timeIntervalSince(s.info.startedAt) >= $0 } ?? false
-            if timeUp || AX.frame(s.window) == nil || s.delegate.streamStopped {
-                do { onAutoStop?(.success(try await stop())) } catch { onAutoStop?(.failure(error)) }
+            let windowGone = s.window.map { AX.frame($0) == nil } ?? false
+            if timeUp || windowGone || s.delegate.streamStopped {
+                do { onAutoStop?(s.info, .success(try await stop(s.info.id))) } catch { onAutoStop?(s.info, .failure(error)) }
                 return
             }
         }
+    }
+
+    // MARK: 虚拟屏和窗口
+
+    private func screen(_ id: String) throws -> Stage {
+        guard let s = stages.first(where: { $0.id == id && !$0.temporary }) else {
+            throw VDRecError(L("没有 id 为 \(id) 的虚拟屏（用 vdrec screen list 看有哪些）", "No screen with id \(id) (run vdrec screen list to see them)"))
+        }
+        return s
+    }
+
+    private func makeStage(width: Int, height: Int, temporary: Bool) async throws -> Stage {
+        // 虚拟屏比画面高 80 点，留给它自己的菜单栏
+        let display = try await VirtualScreen(width: width, height: height + 80)
+        let b = display.bounds
+        let top = await display.menuBarHeight()
+        if !temporary { lastScreen += 1 }
+        let stage = Stage(id: temporary ? "" : "s\(lastScreen)", display: display,
+                          area: CGRect(x: b.minX, y: b.minY + top, width: CGFloat(width), height: CGFloat(height)), temporary: temporary)
+        stages.append(stage)
+        return stage
+    }
+
+    /// 把窗口摆到虚拟屏上，返回它实际落下的位置（全局坐标）。固定大小的窗口保持原来的大小。
+    private func put(_ window: AXUIElement, on stage: Stage, at cell: CGRect?, opened: Bool) async throws -> CGRect {
+        let name = AX.title(window)
+        if !stage.placed.contains(where: { CFEqual($0.window, window) }) {
+            if stages.contains(where: { $0.placed.contains { CFEqual($0.window, window) } }) {
+                throw VDRecError(L("窗口「\(name)」已经在别的录制或虚拟屏上了", "Window “\(name)” is already in another recording or on another screen"))
+            }
+            let wasMinimized = AX.value(window, kAXMinimizedAttribute, as: Bool.self) == true
+            if wasMinimized {
+                // 收在程序坞里的窗口先放出来
+                AX.set(window, kAXMinimizedAttribute, kCFBooleanFalse)
+                _ = await waitUntil(3) { AX.value(window, kAXMinimizedAttribute, as: Bool.self) != true }
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+            guard let original = AX.frame(window) else {
+                throw VDRecError(L("读不到窗口「\(name)」的位置", "Could not read the position of window “\(name)”"))
+            }
+            if AX.value(window, "AXFullScreen", as: Bool.self) == true {
+                AX.set(window, "AXFullScreen", kCFBooleanFalse)
+                _ = await waitUntil(5) { AX.value(window, "AXFullScreen", as: Bool.self) != true }
+                try? await Task.sleep(nanoseconds: 800_000_000)
+            }
+            stage.placed.append(Placed(window: window, id: Windows.id(of: window), original: original, minimizeAfter: opened || wasMinimized))
+            onChange?()
+        }
+
+        var wanted = (cell ?? CGRect(origin: .zero, size: stage.area.size)).offsetBy(dx: stage.area.minX, dy: stage.area.minY)
+        if !AX.settable(window, kAXSizeAttribute), let now = AX.frame(window) { wanted.size = now.size }
+        let bounds = stage.display.bounds
+        AX.setFrame(window, wanted)
+        let landed = await waitUntil(3) { AX.frame(window).map { bounds.contains($0.origin) && $0.size == wanted.size } ?? false }
+        // 有的应用要到了新屏幕上才肯变成这个大小，再设一次
+        if !landed { AX.setFrame(window, wanted) }
+        try? await Task.sleep(nanoseconds: 500_000_000)  // 等内容按新大小重排
+        guard let frame = AX.frame(window), bounds.contains(frame.origin) else {
+            throw VDRecError(L("窗口「\(name)」没能移到虚拟屏上", "Could not move window “\(name)” onto the virtual screen"))
+        }
+        return frame.intersection(bounds)
+    }
+
+    private func restore(_ p: Placed) async {
+        guard AX.frame(p.window) != nil else { return }  // 窗口已经关了
+        AX.setFrame(p.window, p.original)
+        _ = await waitUntil(2) { AX.frame(p.window).map { p.original.contains($0.origin) || $0.equalTo(p.original) } ?? true }
+        guard p.minimizeAfter else { return }
+        // 刚挪完时偶尔不响应，确认收进去了再走
+        for _ in 0..<3 where AX.value(p.window, kAXMinimizedAttribute, as: Bool.self) != true {
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            AX.set(p.window, kAXMinimizedAttribute, kCFBooleanTrue)
+            _ = await waitUntil(1) { AX.value(p.window, kAXMinimizedAttribute, as: Bool.self) == true }
+        }
+    }
+
+    /// 窗口都放回原处，移除虚拟屏。
+    private func remove(_ stage: Stage) async {
+        for p in stage.placed { await restore(p) }
+        stage.placed = []
+        stage.display.remove()
+        stages.removeAll { $0 === stage }
+    }
+
+    private func resolve(_ target: RecordTarget) async throws -> (window: AXUIElement, opened: Bool) {
+        switch target {
+        case .window(let q):
+            // 只按标题找时要把每个应用问一遍（本机约半秒），放到后台线程，别卡住界面
+            return (try await Task.detached { try Windows.find(q) }.value, false)
+        case .space(let name):
+            guard Ego.app() != nil else { throw VDRecError(L("ego lite 没在运行", "ego lite is not running")) }
+            if let w = Ego.window(titled: name) { return (w, false) }
+            return (try await Ego.reveal(space: name), true)
+        case .spaceID(let id):
+            guard let s = try await Ego.spaces().first(where: { $0.id == id }) else {
+                throw VDRecError(L("ego 里没有 id 为 \(id) 的空间", "ego has no space with id \(id)"))
+            }
+            return try await resolve(.space(s.name))
+        case .screen:
+            throw VDRecError(L("虚拟屏不能和窗口一起选", "A screen cannot be combined with windows"))
+        }
+    }
+
+    private func filter(_ stage: Stage, pid: pid_t?) async throws -> (SCContentFilter, CGRect) {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        guard let display = content.displays.first(where: { $0.displayID == stage.display.displayID }) else {
+            throw VDRecError(L("录制接口里找不到虚拟屏", "ScreenCaptureKit does not list the virtual screen"))
+        }
+        guard let pid else { return (SCContentFilter(display: display, excludingWindows: []), stage.display.bounds) }
+        guard let app = content.applications.first(where: { $0.processID == pid }) else {
+            throw VDRecError(L("录制接口里找不到这个窗口的应用", "ScreenCaptureKit does not list this window's app"))
+        }
+        return (SCContentFilter(display: display, including: [app], exceptingWindows: []), stage.display.bounds)
+    }
+
+    /// n 个窗口在画面里怎么排（相对画面左上角）：三个以内排一行，再多按方阵。
+    static func tile(_ n: Int, in size: CGSize) -> [CGRect] {
+        let cols = n <= 3 ? n : Int(Double(n).squareRoot().rounded(.up))
+        let rows = (n + cols - 1) / cols
+        let w = (size.width / CGFloat(cols)).rounded(.down), h = (size.height / CGFloat(rows)).rounded(.down)
+        return (0..<n).map { CGRect(x: CGFloat($0 % cols) * w, y: CGFloat($0 / cols) * h, width: w, height: h) }
+    }
+
+    static func defaultOutput(in folder: URL, name: String) -> URL {
+        let safe = name.components(separatedBy: CharacterSet(charactersIn: "/:\\?*\"<>|\n")).joined(separator: "-")
+            .trimmingCharacters(in: .whitespaces)
+        let f = DateFormatter()
+        f.dateFormat = "yyyyMMdd-HHmmss"
+        let base = safe.isEmpty ? "VDRec" : String(safe.prefix(60))
+        return folder.appendingPathComponent("\(base)-\(f.string(from: Date())).mp4")
     }
 }
 

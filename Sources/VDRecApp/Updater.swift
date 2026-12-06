@@ -1,5 +1,6 @@
 import AppKit
 import Sparkle
+import VDRecKit
 
 /// 自动更新（Sparkle）。只有发版构建打开：scripts/build-app.sh 只在设了 VDREC_UPDATE_FEED 时写 SUFeedURL。
 /// 每小时查一次，有新版先在后台下载好，再挑不打扰的时候用 Sparkle 自己的窗口问装不装：打开设置窗口时，
@@ -16,7 +17,8 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
 
     static var version: String {
         let info = Bundle.main.infoDictionary ?? [:]
-        return "\(info["CFBundleShortVersionString"] as? String ?? "?")（\(info["CFBundleVersion"] as? String ?? "?")）"
+        let (version, build) = (info["CFBundleShortVersionString"] as? String ?? "?", info["CFBundleVersion"] as? String ?? "?")
+        return L("\(version)（\(build)）", "\(version) (\(build))")
     }
 
     private var controller: SPUStandardUpdaterController?
@@ -40,9 +42,9 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
         offer(here: true)
     }
 
-    /// 重启会停掉正在进行的录制
+    /// 重启会停掉正在进行的录制、撤掉摆着窗口的虚拟屏
     private var canRelaunch: Bool {
-        AppModel.shared.recording == nil && !AppModel.shared.busy
+        AppModel.shared.recorder.idle && !AppModel.shared.busy
     }
 
     func updater(_ updater: SPUUpdater, shouldPostponeRelaunchForUpdate item: SUAppcastItem, untilInvokingBlock installHandler: @escaping () -> Void) -> Bool {

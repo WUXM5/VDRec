@@ -10,12 +10,12 @@
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>__VERSION__</string>
     <key>CFBundleVersion</key><string>__BUILD__</string>
-    <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
     <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
-    <!-- 不声明的话 Sparkle 的窗口是英文 -->
-    <key>CFBundleLocalizations</key><array><string>zh-Hans</string></array>
+    <!-- 声明两种语言：系统按用户的语言挑一种，Sparkle 的窗口和 App 自己的文案（L()）跟着走 -->
+    <key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string></array>
     <key>SUPublicEDKey</key><string>qdueV5kAaUwkf1mWhysi3TZUG8bAsugyZ2lCFlD9HDA=</string>
     <key>SUVerifyUpdateBeforeExtraction</key><true/>
 </dict>

@@ -11,34 +11,74 @@ public enum Control {
 }
 
 public struct ControlRequest: Codable, Sendable {
+    /// start、stop、status、list、screen
     public var cmd: String
+    /// cmd 是 screen 时：create、place、remove、list
+    public var action: String?
+    // 录谁
+    public var windowId: Int?
+    public var app: String?
+    public var title: String?
+    public var pid: Int32?
     public var space: String?
     public var spaceId: Int?
-    public var window: String?
+    /// 常驻虚拟屏的 id（start 录它；screen place / remove 操作它）
+    public var screen: String?
+    // 怎么录
     public var output: String?
     public var size: String?
     public var fps: Int?
     public var cursor: Bool?
+    public var audio: Bool?
+    public var codec: String?
+    public var scale: Int?
     public var duration: Double?
+    /// stop 哪一段
+    public var id: String?
+    /// screen place：窗口在画面里的位置和大小，"x,y,宽,高"（点）
+    public var frame: String?
 
     public init(cmd: String) { self.cmd = cmd }
+}
+
+/// status 里的一段录制
+public struct RecordingStatus: Codable, Sendable {
+    public var id: String
+    public var target: String
+    public var output: String
+    public var elapsed: Double
+    public var screen: String?
+
+    public init(id: String, target: String, output: String, elapsed: Double, screen: String?) {
+        self.id = id
+        self.target = target
+        self.output = output
+        self.elapsed = elapsed
+        self.screen = screen
+    }
 }
 
 public struct ControlResponse: Codable, Sendable {
     public var ok: Bool
     public var error: String?
+    /// 有没有在录的
     public var recording: Bool?
+    public var recordings: [RecordingStatus]?
+    /// 这一段录制的 id
+    public var id: String?
     public var target: String?
     public var output: String?
-    /// start 时实际用的窗口大小（点），如 "1512x982"
+    /// start 时实际录的画面大小（点），如 "1512x982"
     public var size: String?
-    public var elapsed: Double?
     public var seconds: Double?
     public var width: Int?
     public var height: Int?
     public var bytes: Int64?
-    public var windows: [String]?
+    public var windows: [WindowInfo]?
     public var spaces: [EgoSpace]?
+    public var screens: [ScreenInfo]?
+    /// screen create / place 操作的那块虚拟屏
+    public var screen: ScreenInfo?
 
     public init(ok: Bool, error: String? = nil) {
         self.ok = ok
@@ -105,7 +145,7 @@ public final class ControlServer: @unchecked Sendable {
         let ok = withUnsafePointer(to: &addr) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
         }
-        guard ok == 0 else { throw VDRecError("监听 \(path) 失败：\(String(cString: strerror(errno)))") }
+        guard ok == 0 else { throw VDRecError(L("监听 \(path) 失败：\(String(cString: strerror(errno)))", "Could not listen on \(path): \(String(cString: strerror(errno)))")) }
         chmod(path, 0o600)
         listen(fd, 16)
         let src = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .global())
@@ -126,7 +166,7 @@ public final class ControlServer: @unchecked Sendable {
                 if let req = try? JSONDecoder().decode(ControlRequest.self, from: line) {
                     resp = await handler(req)
                 } else {
-                    resp = ControlResponse(ok: false, error: "请求不是合法的 JSON")
+                    resp = ControlResponse(ok: false, error: L("请求不是合法的 JSON", "The request is not valid JSON"))
                 }
                 var out = (try? JSONEncoder().encode(resp)) ?? Data()
                 out.append(0x0A)
@@ -154,7 +194,7 @@ public enum ControlClient {
         body.append(0x0A)
         writeAll(fd, body)
         let line = readLine(fd)
-        guard !line.isEmpty else { throw VDRecError("VDRec 没有回答（\(timeout) 秒超时）") }
+        guard !line.isEmpty else { throw VDRecError(L("VDRec 没有回答（\(timeout) 秒超时）", "VDRec did not answer (timed out after \(timeout) s)")) }
         return try JSONDecoder().decode(ControlResponse.self, from: line)
     }
 }

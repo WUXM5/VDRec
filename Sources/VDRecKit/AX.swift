@@ -29,6 +29,12 @@ public enum AX {
         AXUIElementSetAttributeValue(e, kAXSizeAttribute as CFString, AXValueCreate(.cgSize, &s)!)
     }
 
+    public static func settable(_ e: AXUIElement, _ attr: String) -> Bool {
+        var ok: DarwinBoolean = false
+        AXUIElementIsAttributeSettable(e, attr as CFString, &ok)
+        return ok.boolValue
+    }
+
     public static func set(_ e: AXUIElement, _ attr: String, _ v: CFTypeRef) {
         AXUIElementSetAttributeValue(e, attr as CFString, v)
     }

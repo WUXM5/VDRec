@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import VDRecKit
 
 /// 更新说明：每一版改了什么，几句大白话。照 AuthBaton 的做法：更新后菜单栏面板顶上提示一行、打开设置时弹出，
 /// 关掉才算看过；全新安装不弹；设置里「更新记录…」随时看全部。
@@ -14,41 +15,63 @@ struct ReleaseNote: Identifiable {
     let day: Int
     let items: [Item]
     var id: String { version }
-    var date: String { "\(month)月\(day)日" }
+    var date: String {
+        L("\(month)月\(day)日", "\(["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][month - 1]) \(day)")
+    }
 }
 
 enum Changelog {
     /// 新的在前。每版一到三条：先说改了什么，再说对你有什么用，不写技术细节。
     static let notes: [ReleaseNote] = [
+        ReleaseNote(version: "0.3.0", month: 12, day: 6, items: [
+            .init(title: L("任何应用的窗口都能录", "Record a window of any app"),
+                  detail: L("不再只认 ego lite：菜单栏里列出所有应用的窗口，agent 也能用 vdrec 按应用、标题或窗口编号来录。",
+                            "No longer just ego lite: the menu bar panel lists the windows of every app, and agents can pick one with vdrec by app, title or window id.")),
+            .init(title: L("几个窗口一起录，几段同时录，边录边看", "Several windows at once, several recordings at once, and a live view"),
+                  detail: L("按住 ⌘ 多选窗口，会并排摆在一块虚拟屏上一起录；可以同时录好几段；录制那一行点眼睛图标，开一个小窗看正在录的画面。",
+                            "⌘-click several windows to record them side by side on one virtual screen. Recordings can run at the same time. Click the eye on a recording to watch it live.")),
+            .init(title: L("文件更小、能录声音、英文界面", "Smaller files, sound, and English"),
+                  detail: L("设置里可选 HEVC 或 1 倍像素，文件小很多；能把应用的声音录进去；系统语言不是中文时界面显示英文。",
+                            "Settings has HEVC or 1× pixels for much smaller files, and can record the app's sound. The interface is in English unless your system language is Chinese.")),
+        ]),
         ReleaseNote(version: "0.2.2", month: 12, day: 4, items: [
-            .init(title: "更新后告诉你改了什么",
-                  detail: "装好新版本后，菜单栏面板顶上会提示，点开就能看这一版改了什么；设置里的「更新记录」随时能看全部。"),
-            .init(title: "录藏着的空间时少动你的指针",
-                  detail: "你的指针停在 ego 窗口上时一点不动；不在的话只借半秒左右，马上放回原处。"),
+            .init(title: L("更新后告诉你改了什么", "See what changed after an update"),
+                  detail: L("装好新版本后，菜单栏面板顶上会提示，点开就能看这一版改了什么；设置里的「更新记录」随时能看全部。",
+                            "After an update, the menu bar panel shows a line at the top; click it to see what's new. Release Notes in Settings lists every version.")),
+            .init(title: L("录藏着的空间时少动你的指针", "Less pointer movement when opening a hidden space"),
+                  detail: L("你的指针停在 ego 窗口上时一点不动；不在的话只借半秒左右，马上放回原处。",
+                            "If your pointer is over an ego window it doesn't move at all; otherwise it is borrowed for about half a second and put back.")),
         ]),
         ReleaseNote(version: "0.2.1", month: 12, day: 4, items: [
-            .init(title: "ego 的空间总览开着时也能录",
-                  detail: "以前总览开着，agent 空间开不成窗口、录不了；现在直接用开着的总览，用完也不替你关。"),
-            .init(title: "空间多也找得到",
-                  detail: "要录的空间排在总览下面时，会先滚过去再打开。"),
+            .init(title: L("ego 的空间总览开着时也能录", "Works while ego's Spaces overview is open"),
+                  detail: L("以前总览开着，agent 空间开不成窗口、录不了；现在直接用开着的总览，用完也不替你关。",
+                            "An open overview used to stop agent spaces from opening in a window. VDRec now uses the open overview and leaves it open.")),
+            .init(title: L("空间多也找得到", "Finds spaces further down the overview"),
+                  detail: L("要录的空间排在总览下面时，会先滚过去再打开。",
+                            "When the space is below the visible part of the overview, VDRec scrolls to it first.")),
         ]),
         ReleaseNote(version: "0.2.0", month: 12, day: 4, items: [
-            .init(title: "自动更新",
-                  detail: "每小时检查一次，新版本先在后台下好，装之前问你；录制中不会打扰。"),
-            .init(title: "更新后不用重新授权",
-                  detail: "换成固定的签名，以后更新，「屏幕录制」「辅助功能」都还在。"),
+            .init(title: L("自动更新", "Automatic updates"),
+                  detail: L("每小时检查一次，新版本先在后台下好，装之前问你；录制中不会打扰。",
+                            "VDRec checks every hour, downloads a new version in the background and asks before installing. It never interrupts a recording.")),
+            .init(title: L("更新后不用重新授权", "Permissions survive updates"),
+                  detail: L("换成固定的签名，以后更新，「屏幕录制」「辅助功能」都还在。",
+                            "Releases are now signed with one fixed certificate, so Screen Recording and Accessibility stay granted after an update.")),
         ]),
         ReleaseNote(version: "0.1.2", month: 12, day: 4, items: [
-            .init(title: "看得到 agent 装好没有",
-                  detail: "设置里逐行显示命令行和每个 agent 的说明装好没有。"),
+            .init(title: L("看得到 agent 装好没有", "See which agents are set up"),
+                  detail: L("设置里逐行显示命令行和每个 agent 的说明装好没有。",
+                            "Settings shows, line by line, whether the command and each agent's instructions are installed.")),
         ]),
         ReleaseNote(version: "0.1.1", month: 12, day: 4, items: [
-            .init(title: "按笔记本屏幕的大小录",
-                  detail: "窗口默认和这台 Mac 的笔记本屏幕一样大，合盖接外接屏时也一样。"),
+            .init(title: L("按笔记本屏幕的大小录", "Record at the laptop screen's size"),
+                  detail: L("窗口默认和这台 Mac 的笔记本屏幕一样大，合盖接外接屏时也一样。",
+                            "By default the window is as large as this Mac's built-in screen, even with the lid closed and an external display.")),
         ]),
         ReleaseNote(version: "0.1.0", month: 12, day: 3, items: [
-            .init(title: "第一版",
-                  detail: "在菜单栏里选 ego 窗口或 agent 空间就能录，ego 画的蒙层和 agent 鼠标都录得到；agent 也能用 vdrec 命令自己录。"),
+            .init(title: L("第一版", "First version"),
+                  detail: L("在菜单栏里选 ego 窗口或 agent 空间就能录，ego 画的蒙层和 agent 鼠标都录得到；agent 也能用 vdrec 命令自己录。",
+                            "Pick an ego window or agent space in the menu bar and record it, including ego's overlay and agent cursor. Agents can record on their own with the vdrec command.")),
         ]),
     ]
 
@@ -147,9 +170,9 @@ struct ChangelogView: View {
             }
             Divider()
             HStack {
-                if isUpdate { Button("全部更新记录") { model.showAll() }.buttonStyle(.link) }
+                if isUpdate { Button(L("全部更新记录", "All Release Notes")) { model.showAll() }.buttonStyle(.link) }
                 Spacer()
-                Button(isUpdate ? "知道了" : "关闭") { dismissWindow(id: "changelog") }
+                Button(isUpdate ? L("知道了", "OK") : L("关闭", "Close")) { dismissWindow(id: "changelog") }
                     .keyboardShortcut(.defaultAction)
             }
             .padding(.horizontal, 18).padding(.vertical, 12)
@@ -161,15 +184,15 @@ struct ChangelogView: View {
     }
 
     private var isUpdate: Bool { if case .update = model.shown { true } else { false } }
-    private var title: String { isUpdate ? "已更新到 \(model.current)" : "更新记录" }
+    private var title: String { isUpdate ? L("已更新到 \(model.current)", "Updated to \(model.current)") : L("更新记录", "Release Notes") }
 
     private var subtitle: String? {
         switch model.shown {
         case .update(let from):
-            let line = [from.map { "从 \($0) 升级" }, Changelog.note(model.current)?.date].compactMap { $0 }.joined(separator: " · ")
+            let line = [from.map { L("从 \($0) 升级", "From \($0)") }, Changelog.note(model.current)?.date].compactMap { $0 }.joined(separator: " · ")
             return line.isEmpty ? nil : line
         case .all:
-            return "当前 \(model.current)"
+            return L("当前 \(model.current)", "Current: \(model.current)")
         }
     }
 
@@ -182,7 +205,7 @@ struct ChangelogView: View {
                 let skipped = range.filter { Changelog.compare($0.version, model.current) != 0 }
                 if let main { items(main) }
                 if !skipped.isEmpty {
-                    DisclosureGroup("之前跳过的 \(skipped.count) 个版本", isExpanded: $expanded) {
+                    DisclosureGroup(L("之前跳过的 \(skipped.count) 个版本", skipped.count == 1 ? "1 earlier version" : "\(skipped.count) earlier versions"), isExpanded: $expanded) {
                         VStack(alignment: .leading, spacing: 14) {
                             ForEach(skipped) { n in section(n) }
                         }
@@ -232,7 +255,7 @@ struct ChangelogHint: View {
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "arrow.up.circle")
-                        Text("已更新到 \(model.current)，看看改了什么").lineLimit(1)
+                        Text(L("已更新到 \(model.current)，看看改了什么", "Updated to \(model.current). See what changed")).lineLimit(1)
                         Spacer(minLength: 0)
                     }
                     .contentShape(Rectangle())
@@ -240,7 +263,7 @@ struct ChangelogHint: View {
                 .buttonStyle(.plain)
                 Button { model.record() } label: { Image(systemName: "xmark") }
                     .buttonStyle(.borderless)
-                    .help("不看了")
+                    .help(L("不看了", "Dismiss"))
             }
             .font(.callout)
             .padding(.horizontal, 10).padding(.vertical, 7)

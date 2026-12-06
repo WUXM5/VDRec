@@ -2,20 +2,65 @@
 import Foundation
 import VDRecKit
 
-let usage = """
-vdrec：让 VDRec 录 ego lite 的窗口（人和 AI agent 都能用）
+let usage = L("""
+vdrec：让 VDRec 把窗口挪到看不见的虚拟屏上录，录完放回（人和 AI agent 都能用）
 
-  vdrec start (--space 名字 | --space-id N | --window 标题片段) [-o 输出.mp4] [-s laptop|宽x高] [-r 60] [-t 秒] [--cursor]
-  vdrec stop      停止，返回视频路径、时长、大小
-  vdrec status    是否在录、录的是谁
-  vdrec list      屏幕上的 ego 窗口和 ego 的任务空间
+  vdrec list [--app 名字]      可以录的窗口；ego lite 在运行时还有它的任务空间
+  vdrec start <录谁> [-o 输出.mp4] [-s laptop|宽x高] [-r 60] [-t 秒] [--cursor] [--audio] [--codec h264|hevc] [--scale 1|2]
+  vdrec stop [--id r1]         停止，返回视频路径、时长、大小；同时录着几段时要写 --id
+  vdrec status                 在录的各段、常驻的虚拟屏
+
+录谁（选一种）：
+  --window-id N                        list 给的窗口编号（最准）
+  --app 名字或BundleID [--title 片段]    某个应用的窗口；--title 也可以单独用
+  --pid N                              这个进程的窗口
+  --space 名字 | --space-id N          ego lite 的任务空间；没人在看时 VDRec 会把它开成独立窗口
+  --screen s1                          一块常驻虚拟屏的整块画面
+符合的窗口不止一个时报错并列出候选，不会替你挑。
+
+几个窗口一起录：
+  vdrec screen create [-s laptop|宽x高]                 建一块常驻的虚拟屏，返回 id 和画面左上角的全局坐标
+  vdrec screen place s1 <哪个窗口> [--frame x,y,宽,高]   把窗口摆上去（相对画面左上角，点）；不写 --frame 就占满
+  vdrec screen remove s1                               移除，上面的窗口放回原处
+  vdrec screen list
 
 结果是一行 JSON，ok 为 false 时退出码是 1。VDRec 没开会自动打开。
---space 指的空间没人在看时，VDRec 会把它开成独立窗口（ego 会被切到前面一秒左右；指针不在 ego 窗口上时会被借去半秒左右再放回）。
 不写 -o 时存到 VDRec 设置里的文件夹（默认 ~/Movies/VDRec）。
--s 是窗口大小（点，视频是 2 倍像素）。-s laptop 和这台 Mac 的笔记本屏幕一样大，合盖时也按笔记本屏幕算，
-没有内建屏的 Mac 用 1920x1080。不写 -s 用 VDRec 设置里的大小（默认 laptop）。
-"""
+-s 是窗口大小（点）。-s laptop 和这台 Mac 的笔记本屏幕一样大，合盖时也按笔记本屏幕算，没有内建屏的 Mac 用 1920x1080。
+固定大小的窗口按它自己的大小录。没写的选项用 VDRec 设置里的。
+--scale 2 时视频像素是窗口点数的 2 倍，--scale 1 是 1 倍。--codec hevc 或 --scale 1 都能让文件小很多，两个一起用不会更小。
+--audio 把被录应用的声音录进去（录虚拟屏的整块画面时是整台电脑的声音）。
+--space 指的空间没人在看时，ego 会被切到前面一秒左右；指针不在 ego 窗口上时会被借去半秒左右再放回。
+""", """
+vdrec: ask VDRec to move a window onto an invisible virtual screen, record it, and put it back (for people and AI agents)
+
+  vdrec list [--app NAME]      windows that can be recorded; ego lite task spaces too when ego lite is running
+  vdrec start <what> [-o out.mp4] [-s laptop|WxH] [-r 60] [-t seconds] [--cursor] [--audio] [--codec h264|hevc] [--scale 1|2]
+  vdrec stop [--id r1]         stop; prints the video path, duration and size. --id is needed when several are running
+  vdrec status                 running recordings and standing virtual screens
+
+What to record (pick one):
+  --window-id N                        a window id from list (the most exact)
+  --app NAME_OR_BUNDLE_ID [--title T]  a window of that app; --title also works alone
+  --pid N                              a window of that process
+  --space NAME | --space-id N          an ego lite task space; VDRec opens it in its own window if nobody is watching it
+  --screen s1                          everything on a standing virtual screen
+If more than one window matches, the command fails and lists them; it never picks for you.
+
+Several windows together:
+  vdrec screen create [-s laptop|WxH]                  make a standing virtual screen; prints its id and the global position of its top-left corner
+  vdrec screen place s1 <a window> [--frame x,y,w,h]   put a window on it (points, from the top-left corner); fills the screen without --frame
+  vdrec screen remove s1                               remove it and put its windows back
+  vdrec screen list
+
+Every command prints one line of JSON; when ok is false the exit code is 1. VDRec is opened if it is not running.
+Without -o the file goes to the folder set in VDRec (by default ~/Movies/VDRec).
+-s is the window size in points. -s laptop is the size of this Mac's built-in screen, also with the lid closed; a Mac without one gets 1920x1080.
+A window that cannot be resized is recorded at its own size. Options you leave out come from VDRec's settings.
+With --scale 2 the video has twice the window's points in pixels, with --scale 1 the same number. Either --codec hevc or --scale 1 makes files much smaller; using both does not shrink them further.
+--audio records the sound of the recorded app (of the whole Mac when recording a whole virtual screen).
+When --space names a space nobody is watching, ego lite comes to the front for about a second; if the pointer is not over an ego window it is borrowed for about half a second.
+""")
 
 func json(_ r: ControlResponse) -> String {
     let e = JSONEncoder()
@@ -29,37 +74,59 @@ func fail(_ msg: String) -> Never {
 }
 
 let args = Array(CommandLine.arguments.dropFirst())
-guard let cmd = args.first, ["start", "stop", "status", "list"].contains(cmd) else {
+guard let cmd = args.first, ["start", "stop", "status", "list", "screen"].contains(cmd) else {
     print(usage)
     exit(["-h", "--help", "help"].contains(args.first ?? "") ? 0 : 2)
 }
 
 var req = ControlRequest(cmd: cmd)
 var i = 1
+if cmd == "screen" {
+    guard args.count > 1, ["create", "place", "remove", "list"].contains(args[1]) else {
+        fail(L("vdrec screen 后面要跟 create、place、remove 或 list", "vdrec screen needs create, place, remove or list"))
+    }
+    req.action = args[1]
+    i = 2
+    if ["place", "remove"].contains(args[1]) {
+        guard args.count > 2, !args[2].hasPrefix("-") else { fail(L("要写虚拟屏的 id（比如 s1）", "Give the screen id (for example s1)")) }
+        req.screen = args[2]
+        i = 3
+    }
+}
+
 func value(_ flag: String) -> String {
     i += 1
-    guard i < args.count else { fail("\(flag) 后面缺参数") }
+    guard i < args.count else { fail(L("\(flag) 后面缺参数", "\(flag) needs a value")) }
     return args[i]
+}
+func int(_ flag: String) -> Int {
+    guard let n = Int(value(flag)) else { fail(L("\(flag) 要是整数", "\(flag) must be a whole number")) }
+    return n
 }
 while i < args.count {
     let a = args[i]
     switch a {
+    case "--window-id": req.windowId = int(a)
+    case "--app": req.app = value(a)
+    case "--title", "--window", "-w": req.title = value(a)
+    case "--pid": req.pid = Int32(int(a))
     case "--space": req.space = value(a)
-    case "--space-id":
-        guard let n = Int(value(a)) else { fail("--space-id 要是整数") }
-        req.spaceId = n
-    case "--window", "-w": req.window = value(a)
+    case "--space-id": req.spaceId = int(a)
+    case "--screen": req.screen = value(a)
     case "-o", "--output":
         req.output = URL(fileURLWithPath: (value(a) as NSString).expandingTildeInPath).absoluteURL.standardizedFileURL.path
     case "-s", "--size": req.size = value(a)
-    case "-r", "--fps":
-        guard let n = Int(value(a)) else { fail("-r 要是整数") }
-        req.fps = n
+    case "-r", "--fps": req.fps = int(a)
     case "-t", "--duration":
-        guard let d = Double(value(a)), d > 0 else { fail("-t 要是正数") }
+        guard let d = Double(value(a)), d > 0 else { fail(L("-t 要是正数", "-t must be a positive number")) }
         req.duration = d
     case "--cursor": req.cursor = true
-    default: fail("不认识的参数 \(a)")
+    case "--audio": req.audio = true
+    case "--codec": req.codec = value(a)
+    case "--scale": req.scale = int(a)
+    case "--id": req.id = value(a)
+    case "--frame": req.frame = value(a)
+    default: fail(L("不认识的参数 \(a)", "Unknown option \(a)"))
     }
     i += 1
 }
@@ -89,7 +156,7 @@ func send(_ req: ControlRequest) -> ControlResponse {
             if (try? ControlClient.send(ControlRequest(cmd: "status"), timeout: 5)) != nil { break }
         }
         do { return try ControlClient.send(req) } catch is ControlClient.NotRunning {
-            fail("打不开 VDRec（装在「应用程序」里了吗？）")
+            fail(L("打不开 VDRec（装在「应用程序」里了吗？）", "Could not open VDRec (is it in Applications?)"))
         } catch {
             fail(error.localizedDescription)
         }

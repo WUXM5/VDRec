@@ -48,11 +48,12 @@ public enum Ego {
     }
 
     public static func spaces() async throws -> [EgoSpace] {
-        guard let cli = egoCLI() else { throw VDRecError("找不到 ego-browser 命令行（装 ego lite 时会装到 ~/.local/bin）") }
+        guard let cli = egoCLI() else { throw VDRecError(L("找不到 ego-browser 命令行（装 ego lite 时会装到 ~/.local/bin）", "Could not find the ego-browser command (ego lite installs it in ~/.local/bin)")) }
         let (out, err) = try await run(cli, ["nodejs", "-e", "console.log(JSON.stringify(await listTaskSpaces()))"], timeout: 20)
         // 结果有时在 stdout、有时在 stderr（从 App 里调时在 stderr），两个都看
         guard let line = (out + "\n" + err).split(separator: "\n").last(where: { $0.hasPrefix("[") }) else {
-            throw VDRecError("读不到 ego 的空间列表：\((out + err).trimmingCharacters(in: .whitespacesAndNewlines).suffix(300))")
+            let tail = (out + err).trimmingCharacters(in: .whitespacesAndNewlines).suffix(300)
+            throw VDRecError(L("读不到 ego 的空间列表：\(tail)", "Could not read ego's space list: \(tail)"))
         }
         return try JSONDecoder().decode([EgoSpace].self, from: Data(line.utf8))
     }
@@ -67,7 +68,7 @@ public enum Ego {
         try p.run()
         let deadline = Date().addingTimeInterval(timeout)
         while p.isRunning, Date() < deadline { try await Task.sleep(nanoseconds: 100_000_000) }
-        if p.isRunning { p.terminate(); throw VDRecError("ego-browser 超过 \(Int(timeout)) 秒没返回") }
+        if p.isRunning { p.terminate(); throw VDRecError(L("ego-browser 超过 \(Int(timeout)) 秒没返回", "ego-browser did not return within \(Int(timeout)) s")) }
         return (String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self),
                 String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self))
     }
@@ -164,7 +165,7 @@ public enum Ego {
     /// 不在时把指针挪到卡片上，按下按钮马上放回。
     public static func reveal(space name: String) async throws -> AXUIElement {
         if let w = window(titled: name) { return w }
-        guard let ae = appElement() else { throw VDRecError("ego lite 没在运行") }
+        guard let ae = appElement() else { throw VDRecError(L("ego lite 没在运行", "ego lite is not running")) }
 
         // ego 只在真实指针停在它的窗口上时才认悬停（12-04 虚拟机实测）。你的指针正好停在某个 ego 窗口上，
         // 就用那个窗口：悬停只发给 ego，指针不用动。最小化的窗口不算。
@@ -187,7 +188,7 @@ public enum Ego {
             _ = await waitUntil(2) { host = pickHost(); return host != nil }
         }
         guard let host, let toggle = overviewButton(in: host) else {
-            throw VDRecError("屏幕上要有一个 ego 窗口，才能打开空间总览")
+            throw VDRecError(L("屏幕上要有一个 ego 窗口，才能打开空间总览", "An ego window must be on screen to open the Spaces overview"))
         }
 
         let previous = NSWorkspace.shared.frontmostApplication
@@ -210,7 +211,7 @@ public enum Ego {
         func closeOverview() { if !wasOpen, overviewOpen(host) { AX.press(toggle) } }
 
         // 总览打开时有动画，位置稳定前多找几次
-        let notFound = VDRecError("ego 的空间总览里找不到「\(name)」的卡片")
+        let notFound = VDRecError(L("ego 的空间总览里找不到「\(name)」的卡片", "Could not find the card for “\(name)” in ego's Spaces overview"))
         guard await waitUntil(3, { cardElement(name, in: host) != nil }) else {
             closeOverview()
             throw notFound
@@ -263,7 +264,7 @@ public enum Ego {
         guard let openButton else {
             if moved { moveMouse(to: pointer) }
             closeOverview()
-            throw VDRecError("「\(name)」的卡片上没出现「在新窗口打开」按钮")
+            throw VDRecError(L("「\(name)」的卡片上没出现「在新窗口打开」按钮", "The “Open Space in new window” button did not appear on the card for “\(name)”"))
         }
 
         AX.press(openButton)
@@ -271,7 +272,7 @@ public enum Ego {
         var revealed: AXUIElement?
         _ = await waitUntil(8) { revealed = window(titled: name); return revealed != nil }
         closeOverview()  // 原窗口里的总览是我们打开的就关上
-        guard let revealed else { throw VDRecError("「\(name)」没能开成独立窗口") }
+        guard let revealed else { throw VDRecError(L("「\(name)」没能开成独立窗口", "Could not open “\(name)” in its own window")) }
         return revealed
     }
 }

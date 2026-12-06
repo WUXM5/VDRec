@@ -19,7 +19,7 @@ enum Installer {
     /// Claude Code 读 ~/.claude/skills；Codex、pi 都读 ~/.agents/skills（2026-12-04 查过 codex 0.173、pi 的代码）。
     static let targets = [
         Target(name: "Claude Code", dir: ".claude/skills", detect: [".claude"]),
-        Target(name: "Codex、pi", dir: ".agents/skills", detect: [".agents", ".codex", ".pi"]),
+        Target(name: L("Codex、pi", "Codex, pi"), dir: ".agents/skills", detect: [".agents", ".codex", ".pi"]),
     ]
 
     static let home = FileManager.default.homeDirectoryForCurrentUser
@@ -47,7 +47,7 @@ enum Installer {
         if let dest = try? fm.destinationOfSymbolicLink(atPath: cliLink.path) {
             if dest != cliTarget.path { try fm.removeItem(at: cliLink) }
         } else if fm.fileExists(atPath: cliLink.path) {
-            throw VDRecError("\(cliLink.path) 已经有一个文件（不是链接），没有覆盖")
+            throw VDRecError(L("\(cliLink.path) 已经有一个文件（不是链接），没有覆盖", "\(cliLink.path) already exists and is not a link; left as it is"))
         }
         if !cliInstalled { try fm.createSymbolicLink(at: cliLink, withDestinationURL: cliTarget) }
         guard let text = skillText() else { return }

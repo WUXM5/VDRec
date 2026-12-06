@@ -9,64 +9,78 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
-            Section("录制") {
-                LabeledContent("保存到") {
+            Section(L("录制", "Recording")) {
+                LabeledContent(L("保存到", "Save to")) {
                     HStack {
                         Text((m.outputDir as NSString).abbreviatingWithTildeInPath)
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .foregroundStyle(.secondary)
-                        Button("更改…") { chooseFolder() }
+                        Button(L("更改…", "Change…")) { chooseFolder() }
                     }
                 }
-                Picker("画面大小", selection: $m.size) {
+                Picker(L("画面大小", "Size"), selection: $m.size) {
                     ForEach(AppModel.sizes, id: \.self) { Text(sizeLabel($0)).tag($0) }
                 }
-                Picker("帧率", selection: $m.fps) {
+                Picker(L("帧率", "Frame rate"), selection: $m.fps) {
                     Text("30").tag(30)
                     Text("60").tag(60)
                 }
                 .pickerStyle(.segmented)
-                Toggle("录入系统鼠标指针", isOn: $m.cursor)
+                Picker(L("视频像素", "Video pixels"), selection: $m.scale) {
+                    Text(L("2 倍（清晰）", "2× (sharp)")).tag(2)
+                    Text(L("1 倍（文件小）", "1× (smaller file)")).tag(1)
+                }
+                .pickerStyle(.segmented)
+                Picker(L("编码", "Codec"), selection: $m.hevc) {
+                    Text("H.264").tag(false)
+                    Text(L("HEVC（文件小）", "HEVC (smaller file)")).tag(true)
+                }
+                .pickerStyle(.segmented)
+                Toggle(L("录入系统鼠标指针", "Record the system pointer"), isOn: $m.cursor)
+                Toggle(L("录入应用的声音", "Record the app's sound"), isOn: $m.audio)
             }
 
             Section {
-                LabeledContent("命令行") { status(m.cliInstalled ? .installed : .missing, "~/.local/bin/vdrec") }
+                LabeledContent(L("命令行", "Command line")) { status(m.cliInstalled ? .installed : .missing, "~/.local/bin/vdrec") }
                 ForEach(Installer.targets) { t in
                     LabeledContent(t.name) { status(m.skillStates[t.id] ?? .noAgent, t.label) }
                 }
                 HStack {
-                    Button(allInstalled ? "重新安装" : "安装") { install() }
-                    Button("复制说明") { copySkill() }
+                    Button(allInstalled ? L("重新安装", "Reinstall") : L("安装", "Install")) { install() }
+                    Button(L("复制说明", "Copy Instructions")) { copySkill() }
                 }
                 if let agentNote { Text(agentNote).font(.caption).foregroundStyle(.secondary) }
             } header: {
-                Text("给 AI agent 用")
+                Text(L("给 AI agent 用", "For AI agents"))
             } footer: {
-                Text("装好后，打勾的 agent 能用 vdrec 命令自己录屏。VDRec 更新时说明会跟着更新。")
+                Text(L("装好后，打勾的 agent 能用 vdrec 命令自己录屏。VDRec 更新时说明会跟着更新。",
+                       "Once installed, the checked agents can record on their own with the vdrec command. The instructions are refreshed when VDRec updates."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
 
-            Section("权限") {
-                permission("屏幕录制", m.screenOK) { m.requestScreen() }
-                permission("辅助功能", m.axOK) { m.requestAccessibility() }
+            Section(L("权限", "Permissions")) {
+                permission(L("屏幕录制", "Screen Recording"), m.screenOK) { m.requestScreen() }
+                permission(L("辅助功能", "Accessibility"), m.axOK) { m.requestAccessibility() }
             }
 
-            Section("更新") {
-                LabeledContent("版本") {
+            Section(L("更新", "Updates")) {
+                LabeledContent(L("版本", "Version")) {
                     HStack {
                         Text(AppUpdater.version).foregroundStyle(.secondary)
-                        Button("更新记录…") { showChangelog(update: false) }
+                        Button(L("更新记录…", "Release Notes…")) { showChangelog(update: false) }
                         if AppUpdater.enabled {
-                            Button("检查更新…") { AppUpdater.shared.checkForUpdates() }
+                            Button(L("检查更新…", "Check for Updates…")) { AppUpdater.shared.checkForUpdates() }
                         }
                     }
                 }
             }
         }
         .formStyle(.grouped)
-        .frame(width: 440)
+        .frame(width: 460)
+        // 窗口贴合内容的高度；屏幕矮、放不下时封顶，表单在里面滚动（标题栏留 40 点）
+        .frame(maxHeight: (NSScreen.main?.visibleFrame.height ?? 800) - 40)
         .fixedSize(horizontal: false, vertical: true)
         .onAppear {
             m.refreshPermissions()
@@ -85,7 +99,8 @@ struct SettingsView: View {
     func sizeLabel(_ s: String) -> String {
         let x = { (v: String) in v.replacingOccurrences(of: "x", with: " × ") }
         guard s == "laptop" else { return x(s) }
-        return AppModel.laptopSize.map { "笔记本屏幕（\(x($0))）" } ?? "笔记本屏幕（这台没有，用 1920 × 1080）"
+        return AppModel.laptopSize.map { L("笔记本屏幕（\(x($0))）", "Laptop screen (\(x($0)))") }
+            ?? L("笔记本屏幕（这台没有，用 1920 × 1080）", "Laptop screen (none on this Mac: 1920 × 1080)")
     }
 
     var allInstalled: Bool { m.cliInstalled && !m.skillStates.values.contains(.missing) }
@@ -96,19 +111,19 @@ struct SettingsView: View {
         case .installed:
             HStack(spacing: 6) {
                 Text(path).foregroundStyle(.secondary)
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityLabel("已安装")
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityLabel(L("已安装", "Installed"))
             }
-        case .missing: Text("未安装").foregroundStyle(.secondary)
-        case .noAgent: Text("没检测到").foregroundStyle(.tertiary)
+        case .missing: Text(L("未安装", "Not installed")).foregroundStyle(.secondary)
+        case .noAgent: Text(L("没检测到", "Not found")).foregroundStyle(.tertiary)
         }
     }
 
     func permission(_ name: String, _ ok: Bool, _ action: @escaping () -> Void) -> some View {
         LabeledContent(name) {
             if ok {
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityLabel("已授权")
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityLabel(L("已授权", "Granted"))
             } else {
-                Button("授权", action: action)
+                Button(L("授权", "Grant"), action: action)
             }
         }
     }
@@ -136,6 +151,6 @@ struct SettingsView: View {
         guard let text = Installer.skillText() else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
-        agentNote = "已复制，可以贴给别的 agent"
+        agentNote = L("已复制，可以贴给别的 agent", "Copied. Paste it to any other agent.")
     }
 }

@@ -16,7 +16,7 @@ If `vdrec` is not on PATH, use `~/.local/bin/vdrec` or `/Applications/VDRec.app/
 Every command prints one line of JSON. `"ok": false` comes with an `error` message and exit code 1. Messages are in English or Chinese, following the system language.
 
 ```bash
-vdrec list                               # {"windows": [{"id": 34460, "app": "Google Chrome", "bundleId": …, "pid": …, "title": …, "size": "1440x900", "minimized": false}, …]}
+vdrec list                               # {"windows": [{"id": 34460, "app": "Google Chrome", "bundleId": …, "pid": …, "title": …, "size": "1440x900", "minimized": false, "otherDesktop": false}, …]}
 vdrec list --app Chrome                  # only that app's windows
 vdrec start --window-id 34460 -s laptop  # {"id": "r1", "target": …, "output": "/…/….mp4", "size": "1512x982"}
 vdrec status                             # {"recording": true, "recordings": [{"id": "r1", "target": …, "output": …, "elapsed": 12.3}]}
@@ -81,7 +81,7 @@ When the space is not open on screen, VDRec opens it in its own window: it bring
 ## What the user will notice
 
 - The recorded window leaves their screen for the duration of the recording and comes back to the same place afterwards. Tell the user before you record a window they are looking at.
-- The menu bar icon turns red while recording. The eye button in VDRec's panel opens a live view of what is being recorded.
+- While only you are recording, VDRec's menu bar icon is a dark pill with ✦ and the number of recordings (a red pill with a timer when the user records). VDRec's panel shows each recording as a card with a live picture, marks yours "✦ Agent", and lets the user stop it or open a floating monitor window. When a recording ends, the panel shows the finished video.
 - Only ego lite draws an agent cursor. In other apps the video shows no pointer unless your automation tool draws one.
 - A window VDRec opened or restored for the recording is minimized to the Dock afterwards.
 

@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="sqBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1E2733"/>
+      <stop offset="50%" stop-color="#151B22"/>
+      <stop offset="100%" stop-color="#0E1319"/>
+    </linearGradient>
+    <radialGradient id="sqAmbient" cx="34%" cy="18%" r="65%">
+      <stop offset="0%" stop-color="#67E8F9" stop-opacity="0.09"/>
+      <stop offset="55%" stop-color="#0897B8" stop-opacity="0.03"/>
+      <stop offset="100%" stop-color="#0897B8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sqRim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#67E8F9" stop-opacity="0.28"/>
+      <stop offset="38%" stop-color="#526C82" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#0897B8" stop-opacity="0.07"/>
+    </linearGradient>
+    <linearGradient id="cyanBezel" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#67E8F9"/>
+      <stop offset="45%" stop-color="#0897B8"/>
+      <stop offset="100%" stop-color="#007B98"/>
+    </linearGradient>
+    <linearGradient id="obsidian" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0%" stop-color="#131A24"/>
+      <stop offset="50%" stop-color="#0D1117"/>
+      <stop offset="100%" stop-color="#090C11"/>
+    </linearGradient>
+    <linearGradient id="glassSheen" x1="0" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#67E8F9" stop-opacity="0.09"/>
+      <stop offset="55%" stop-color="#67E8F9" stop-opacity="0.02"/>
+      <stop offset="100%" stop-color="#67E8F9" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="recDot" x1="0.25" y1="0" x2="0.75" y2="1">
+      <stop offset="0%" stop-color="#EF4444"/>
+      <stop offset="55%" stop-color="#DC2626"/>
+      <stop offset="100%" stop-color="#B91C1C"/>
+    </linearGradient>
+    <linearGradient id="frontFill" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#DCEBF4"/>
+      <stop offset="52%" stop-color="#B8D0DF"/>
+      <stop offset="100%" stop-color="#90AEC2"/>
+    </linearGradient>
+    <linearGradient id="frontRim" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.88"/>
+      <stop offset="48%" stop-color="#E2F2FA" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#0A0F14" stop-opacity="0.16"/>
+    </linearGradient>
+    <clipPath id="backOnlyClip">
+      <rect x="176" y="204" width="512" height="356" rx="68"/>
+    </clipPath>
+    <clipPath id="frontSlabClip">
+      <rect x="336" y="464" width="512" height="356" rx="68"/>
+    </clipPath>
+  </defs>
+
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#sqBg)"/>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#sqAmbient)"/>
+  <rect x="104" y="104" width="816" height="816" rx="181" fill="none" stroke="url(#sqRim)" stroke-width="8"/>
+
+  <rect x="178" y="218" width="512" height="356" rx="68" fill="#05080C" fill-opacity="0.40"/>
+  <rect x="199" y="227" width="466" height="310" rx="45" fill="url(#obsidian)" stroke="url(#cyanBezel)" stroke-width="46"/>
+  <rect x="222" y="250" width="420" height="264" rx="26" fill="url(#glassSheen)"/>
+  <circle cx="320" cy="352" r="58" fill="url(#recDot)"/>
+
+  <rect x="330" y="472" width="524" height="368" rx="74" fill="#04070B" fill-opacity="0.34"/>
+  <rect x="334" y="478" width="516" height="358" rx="70" fill="#04070B" fill-opacity="0.40"/>
+  <g clip-path="url(#backOnlyClip)">
+    <rect x="328" y="456" width="528" height="372" rx="76" fill="#05080C" fill-opacity="0.42"/>
+  </g>
+
+  <rect x="336" y="464" width="512" height="356" rx="68" fill="url(#frontFill)"/>
+  <g clip-path="url(#frontSlabClip)">
+    <rect x="199" y="227" width="466" height="310" rx="45" fill="#0897B8" fill-opacity="0.10" stroke="#0897B8" stroke-opacity="0.28" stroke-width="46"/>
+    <rect x="340" y="468" width="504" height="348" rx="64" fill="none" stroke="url(#frontRim)" stroke-width="8"/>
+  </g>
+</svg>

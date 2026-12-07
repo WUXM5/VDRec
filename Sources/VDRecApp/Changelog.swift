@@ -23,13 +23,13 @@ struct ReleaseNote: Identifiable {
 enum Changelog {
     /// 新的在前。每版一到三条：先说改了什么，再说对你有什么用，不写技术细节。
     static let notes: [ReleaseNote] = [
-        ReleaseNote(version: "0.3.0", month: 12, day: 6, items: [
+        ReleaseNote(version: "0.3.0", month: 12, day: 7, items: [
             .init(title: L("任何应用的窗口都能录", "Record a window of any app"),
                   detail: L("不再只认 ego lite：菜单栏里列出所有应用的窗口，agent 也能用 vdrec 按应用、标题或窗口编号来录。",
                             "No longer just ego lite: the menu bar panel lists the windows of every app, and agents can pick one with vdrec by app, title or window id.")),
             .init(title: L("几个窗口一起录，几段同时录，边录边看", "Several windows at once, several recordings at once, and a live view"),
-                  detail: L("按住 ⌘ 多选窗口，会并排摆在一块虚拟屏上一起录；可以同时录好几段；录制那一行点眼睛图标，开一个小窗看正在录的画面。",
-                            "⌘-click several windows to record them side by side on one virtual screen. Recordings can run at the same time. Click the eye on a recording to watch it live.")),
+                  detail: L("点行首的圆环多选窗口，会并排摆在一块虚拟屏上一起录；可以同时录好几段；面板里直接看得到每段正在录的画面，点一下开成浮在上面的监视窗。",
+                            "Click the rings to pick several windows and record them side by side on one virtual screen. Recordings can run at the same time. The panel shows each one live; click the picture for a floating monitor window.")),
             .init(title: L("文件更小、能录声音、英文界面", "Smaller files, sound, and English"),
                   detail: L("设置里可选 HEVC 或 1 倍像素，文件小很多；能把应用的声音录进去；系统语言不是中文时界面显示英文。",
                             "Settings has HEVC or 1× pixels for much smaller files, and can record the app's sound. The interface is in English unless your system language is Chinese.")),
@@ -240,34 +240,39 @@ struct ChangelogView: View {
     }
 }
 
-/// 菜单栏面板顶上的一行：更新后、看过之前一直在。点开看这一版改了什么，× 算看过。
+/// 菜单栏面板顶上的一行：更新后、看过之前一直在。点「查看变更」看这一版改了什么，× 算看过。
 struct ChangelogHint: View {
     @ObservedObject private var model = ChangelogModel.shared
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         if model.pending != nil {
-            HStack(spacing: 4) {
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.up.circle").font(.system(size: 12)).foregroundStyle(Theme.teal)
+                Text(L("已更新到 \(model.current)", "Updated to \(model.current)")).font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.tealDeep).lineLimit(1)
+                Spacer(minLength: 0)
                 Button {
                     model.showUpdate()
                     NSApp.activate()
                     openWindow(id: "changelog")
                 } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "arrow.up.circle")
-                        Text(L("已更新到 \(model.current)，看看改了什么", "Updated to \(model.current). See what changed")).lineLimit(1)
-                        Spacer(minLength: 0)
-                    }
-                    .contentShape(Rectangle())
+                    Text(L("查看变更", "What’s New")).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Theme.tealInk)
+                        .frame(height: 28).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                Button { model.record() } label: { Image(systemName: "xmark") }
-                    .buttonStyle(.borderless)
-                    .help(L("不看了", "Dismiss"))
+                Button { model.record() } label: {
+                    Image(systemName: "xmark").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.text3)
+                        .frame(width: 18, height: 28).contentShape(Rectangle())
+                }
+                .help(L("不看了", "Dismiss"))
             }
-            .font(.callout)
-            .padding(.horizontal, 10).padding(.vertical, 7)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.12)))
+            .buttonStyle(.plain)
+            .padding(.leading, 9)
+            .padding(.trailing, 4)
+            .frame(height: 28)
+            .background(RoundedRectangle(cornerRadius: 7).fill(Theme.tealTint))
+            .padding(.horizontal, 10)
+            .padding(.top, 8)
+            .padding(.bottom, 2)
         }
     }
 }

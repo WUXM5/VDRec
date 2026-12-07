@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import SwiftUI
 import VDRecKit
 
@@ -10,6 +11,8 @@ struct TargetItem: Identifiable, Hashable {
     }
 
     let kind: Kind
+    /// agent 空间现在没有窗口：开始录的时候自动开成窗口
+    var ghost = false
 
     var id: String {
         switch kind {
@@ -36,7 +39,56 @@ struct TargetItem: Identifiable, Hashable {
 struct RecentItem: Identifiable, Hashable {
     let id: URL
     let date: Date
+    var seconds: Double = 0
+    var bytes: Int64 = 0
     var url: URL { id }
+
+    /// 文件名去掉扩展名和 VDRec 自己加在末尾的时间（-20261206-140412）
+    var name: String {
+        let base = id.deletingPathExtension().lastPathComponent
+        return base.replacingOccurrences(of: #"-\d{8}-\d{6}$"#, with: "", options: .regularExpression)
+    }
+}
+
+/// 刚录完的一段：面板里的成片卡。
+struct FinishedItem: Equatable {
+    let url: URL
+    let seconds: Double
+    let bytes: Int64
+    /// 视频的像素
+    let width: Int
+    let height: Int
+    let date: Date
+    /// 录的是临时虚拟屏：窗口已经放回原处
+    let restored: Bool
+    /// 画面里有几个窗口
+    let windows: Int
+}
+
+/// 菜单栏上的计时每秒走一下；单独放，免得整块面板跟着每秒重算。
+@MainActor
+final class StatusClock: ObservableObject {
+    static let shared = StatusClock()
+    @Published var now = Date()
+    private var timer: Timer?
+
+    func run(_ on: Bool) {
+        if on, timer == nil {
+            now = Date()
+            timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
+                MainActor.assumeIsolated { StatusClock.shared.now = Date() }
+            }
+        } else if !on {
+            timer?.invalidate()
+            timer = nil
+        }
+    }
+}
+
+/// 时长写成 0:42、1:02:03
+func clockText(_ seconds: TimeInterval) -> String {
+    let s = max(0, Int(seconds))
+    return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
 }
 
 @MainActor
@@ -53,8 +105,16 @@ final class AppModel: ObservableObject {
     /// 已经点了停止、还没停完的
     @Published var stopping: Set<String> = []
     @Published var targets: [TargetItem] = []
-    @Published var selected: Set<String> = []
+    /// 选中的对象，按选的先后：并排录时就按这个顺序从左到右摆
+    @Published var selected: [String] = []
+    /// 窗口的小图，按窗口编号
+    @Published var thumbs: [Int: NSImage] = [:]
     @Published var recents: [RecentItem] = []
+    /// 视频的封面，按文件
+    @Published var posters: [URL: NSImage] = [:]
+    @Published var finished: FinishedItem?
+    /// 面板现在开着：小画面只在这时候采集
+    @Published var panelVisible = false
     @Published var notice: String?
     @Published var busy = false
     @Published var axOK = false
@@ -73,6 +133,12 @@ final class AppModel: ObservableObject {
     let recorder = Recorder()
     private var server: ControlServer?
     private var refreshing = false
+    private var refreshAgain = false
+    /// 上次看到的、在虚拟屏上的窗口
+    private var held: Set<Int> = []
+    /// 正在写的视频文件（在录的、刚停还在收尾的）：不进「最近录制」
+    private var writing: Set<URL> = []
+    private var meta: [URL: (seconds: Double, bytes: Int64)] = [:]
     /// 上次读到的 agent 空间名字；ego-browser 偶尔读失败时沿用，免得图标乱跳
     private var agentSpaces: [String] = []
 
@@ -93,6 +159,10 @@ final class AppModel: ObservableObject {
         refreshAgentStatus()
         loadRecents()
         recorder.onChange = { [weak self] in self?.sync() }
+        recorder.onFinish = { [weak self] info, res in
+            self?.finished = FinishedItem(url: res.output, seconds: res.seconds, bytes: res.bytes, width: res.width, height: res.height,
+                                          date: Date(), restored: info.screen == nil, windows: info.pids.count)
+        }
         recorder.onAutoStop = { [weak self] info, result in
             self?.byAgent.remove(info.id)
             if case .failure(let e) = result { self?.notice = e.localizedDescription }
@@ -109,11 +179,30 @@ final class AppModel: ObservableObject {
     // MARK: 状态
 
     private func sync() {
+        var changed = false
         if recordings != recorder.recordings {
+            // 又开了一段：上一段的成片卡让位
+            if recorder.recordings.contains(where: { r in !recordings.contains { $0.id == r.id } }) { finished = nil }
             recordings = recorder.recordings
+            StatusClock.shared.run(!recordings.isEmpty)
+            changed = true
+        }
+        if screens != recorder.screens {
+            screens = recorder.screens
+            changed = true
+        }
+        // 停录后窗口要过一会儿才放回来：按「哪些窗口在虚拟屏上」也看一遍
+        if held != recorder.busyWindows {
+            held = recorder.busyWindows
+            changed = true
+        }
+        // agent 用命令行开录、停录、摆窗口时面板可能正开着：能选的对象跟着变
+        if changed, panelVisible { Task { await refreshTargets() } }
+        let files = Set(recorder.recordings.map(\.output)).union(recorder.finishing)
+        if writing != files {
+            writing = files
             loadRecents()
         }
-        if screens != recorder.screens { screens = recorder.screens }
         let b = recorder.pending > 0
         if busy != b { busy = b }
     }
@@ -129,10 +218,17 @@ final class AppModel: ObservableObject {
     }
 
     func refreshTargets() async {
-        // 同时跑两个 ego-browser 会有一个失败，所以一次只刷一个
-        guard !refreshing else { return }
+        // 同时跑两个 ego-browser 会有一个失败，所以一次只刷一个；刷的过程中又有变化，刷完再来一遍
+        guard !refreshing else { refreshAgain = true; return }
         refreshing = true
         defer { refreshing = false }
+        repeat {
+            refreshAgain = false
+            await loadTargets()
+        } while refreshAgain
+    }
+
+    private func loadTargets() async {
         // 要问每个应用一遍（本机 24 个应用约半秒），放到后台线程
         let windows = await Task.detached { Windows.list() }.value
         let ego = Ego.app()?.processIdentifier
@@ -144,27 +240,60 @@ final class AppModel: ObservableObject {
         // 已经在虚拟屏上（在录或摆着）的不再列
         let busy = recorder.busyWindows
         let inUse = Set(recordings.map(\.target))
-        var items = agentSpaces.filter { !inUse.contains($0) }.map { TargetItem(kind: .space($0)) }
+        let open = Set(windows.filter { $0.pid == ego }.map(\.title))
+        var items = agentSpaces.filter { !inUse.contains($0) }.map { TargetItem(kind: .space($0), ghost: !open.contains($0)) }
         for w in windows where !busy.contains(w.id) {
             // agent 空间的窗口标题就是空间名，上面已经列了
             if w.pid == ego, agentSpaces.contains(w.title) { continue }
             items.append(TargetItem(kind: .window(w)))
         }
         targets = items
-        selected.formIntersection(items.map(\.id))
-        if selected.isEmpty, let first = items.first, case .space = first.kind { selected = [first.id] }
+        let ids = Set(items.map(\.id))
+        selected.removeAll { !ids.contains($0) }
+        guard screenOK else { return }
+        let shots = await Snapshot.windows(items.compactMap { if case .window(let w) = $0.kind { w.id } else { nil } }, width: 240)
+        // 这次没截到的（比如窗口去了别的桌面）先留着上一张
+        let listed = Set(shots.keys).union(items.compactMap { if case .window(let w) = $0.kind { w.id } else { nil } })
+        thumbs = thumbs.filter { listed.contains($0.key) }
+            .merging(shots.mapValues { NSImage(cgImage: $0, size: NSSize(width: $0.width / 2, height: $0.height / 2)) }) { $1 }
     }
 
     func loadRecents() {
         let dir = URL(fileURLWithPath: outputDir)
         let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-        let active = Set(recordings.map(\.output.path))
+        let skip = Set(writing.map(\.path)).union([finished?.url.path].compactMap { $0 })
         recents = files
-            .filter { ["mp4", "mov"].contains($0.pathExtension.lowercased()) && !active.contains($0.path) }
+            .filter { ["mp4", "mov"].contains($0.pathExtension.lowercased()) && !skip.contains($0.path) }
             .map { RecentItem(id: $0, date: (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast) }
             .sorted { $0.date > $1.date }
             .prefix(3)
-            .map { $0 }
+            .map { r in meta[r.url].map { RecentItem(id: r.id, date: r.date, seconds: $0.seconds, bytes: $0.bytes) } ?? r }
+        // 时长和封面要读视频文件，慢一点补上
+        let missing = (recents.map(\.url) + [finished?.url].compactMap { $0 }).filter { posters[$0] == nil }
+        guard !missing.isEmpty else { return }
+        Task {
+            for url in missing {
+                let asset = AVURLAsset(url: url)
+                let seconds = (try? await asset.load(.duration)).map { CMTimeGetSeconds($0) } ?? 0
+                let bytes = ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.int64Value ?? 0
+                meta[url] = (seconds, bytes)
+                let gen = AVAssetImageGenerator(asset: asset)
+                gen.appliesPreferredTrackTransform = true
+                gen.maximumSize = CGSize(width: 240, height: 240)
+                let frame = try? await gen.image(at: CMTime(seconds: min(1, seconds / 2), preferredTimescale: 600)).image
+                // 读不出画面的也记一张空图，免得每次打开面板都重读
+                posters[url] = frame.map { NSImage(cgImage: $0, size: NSSize(width: $0.width / 2, height: $0.height / 2)) } ?? NSImage()
+            }
+            recents = recents.map { r in meta[r.url].map { RecentItem(id: r.id, date: r.date, seconds: $0.seconds, bytes: $0.bytes) } ?? r }
+        }
+    }
+
+    /// 设置里的画面大小换成点数
+    var resolvedSize: (Int, Int) { (try? Self.parseSize(size)) ?? (1920, 1080) }
+
+    static func icon(window id: Int) -> NSImage? {
+        let info = (CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(id)) as? [[String: Any]])?.first
+        return (info?[kCGWindowOwnerPID as String] as? pid_t).flatMap { NSRunningApplication(processIdentifier: $0)?.icon }
     }
 
     // MARK: 录制
@@ -196,19 +325,27 @@ final class AppModel: ObservableObject {
 
     // MARK: 界面上的操作
 
-    /// 点一行：只选这一个；按着 ⌘ 点：加进去或拿出来（几个窗口一起录）。
+    /// 点一行：只选这一个；点行首的环或按着 ⌘ 点：加进去或拿出来（几个窗口一起录）。
     func select(_ id: String, extend: Bool) {
         if !extend {
             selected = [id]
-        } else if selected.contains(id) {
-            selected.remove(id)
+        } else if let i = selected.firstIndex(of: id) {
+            selected.remove(at: i)
         } else {
-            selected.insert(id)
+            selected.append(id)
         }
     }
 
+    /// 行首的环里写什么：nil 没选；"" 只选了它；"2" 多选里的第二个
+    func mark(_ id: String) -> String? {
+        guard let i = selected.firstIndex(of: id) else { return nil }
+        return selected.count == 1 ? "" : "\(i + 1)"
+    }
+
+    var selectedItems: [TargetItem] { selected.compactMap { id in targets.first { $0.id == id } } }
+
     func startSelected() {
-        let items = targets.filter { selected.contains($0.id) }
+        let items = selectedItems
         guard !items.isEmpty else { return }
         Task {
             do {
@@ -229,6 +366,24 @@ final class AppModel: ObservableObject {
             stopping.remove(id)
             byAgent.remove(id)
             await refreshTargets()
+        }
+    }
+
+    /// 收起成片卡：这一段回到「最近录制」里
+    func dismissFinished() {
+        finished = nil
+        loadRecents()
+    }
+
+    /// 录一块常驻虚拟屏的整块画面
+    func recordScreen(_ id: String) {
+        Task {
+            do {
+                _ = try await recorder.start([.screen(id)], try options())
+                notice = nil
+            } catch {
+                notice = error.localizedDescription
+            }
         }
     }
 

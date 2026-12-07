@@ -26,6 +26,8 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
     /// 下载好、等着问的版本，以及 Sparkle 的窗口是不是正在问
     private var ready: SUAppcastItem?
     private var asking = false
+    /// 已经下载好、等着装的新版本
+    var readyVersion: String? { ready?.displayVersionString }
 
     func start() {
         guard Self.enabled, controller == nil else { return }

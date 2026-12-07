@@ -2,130 +2,195 @@ import AppKit
 import SwiftUI
 import VDRecKit
 
+/// 设置窗口：一页放完，不用滚。三组卡片（录制、给 AI Agent 用、系统权限），底下一条是版本和更新。
 struct SettingsView: View {
     @EnvironmentObject var m: AppModel
     @Environment(\.openWindow) private var openWindow
     @State private var agentNote: String?
+    @State private var readyVersion: String?
 
     var body: some View {
-        Form {
-            Section(L("录制", "Recording")) {
-                LabeledContent(L("保存到", "Save to")) {
-                    HStack {
-                        Text((m.outputDir as NSString).abbreviatingWithTildeInPath)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .foregroundStyle(.secondary)
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 12) {
+                group(L("录制", "Recording")) {
+                    row(L("保存到", "Save to")) {
+                        pathPill((m.outputDir as NSString).abbreviatingWithTildeInPath)
                         Button(L("更改…", "Change…")) { chooseFolder() }
                     }
+                    hair
+                    row(L("画面大小", "Size")) {
+                        Segments(value: $m.size, options: AppModel.sizes.map {
+                            ($0, $0 == "laptop" ? L("笔记本屏幕", "Laptop") : $0.replacingOccurrences(of: "x", with: "×"))
+                        })
+                        .help(laptopHelp)
+                    }
+                    hair
+                    row(L("帧率与像素", "Frame Rate & Pixels")) {
+                        Segments(value: $m.fps, options: [(30, "30 fps"), (60, "60 fps")])
+                        Segments(value: $m.scale, options: [(1, L("1× 轻量", "1× Light")), (2, L("2× 清晰", "2× Sharp"))]).padding(.leading, 2)
+                    }
+                    hair
+                    row(L("编码格式", "Codec")) {
+                        Segments(value: $m.hevc, options: [(false, L("H.264 通用", "H.264 Compatible")), (true, L("HEVC 省空间", "HEVC Smaller"))])
+                    }
+                    hair
+                    row(L("录入内容", "Include")) {
+                        Toggle(L("系统指针", "Pointer"), isOn: $m.cursor)
+                        Toggle(L("应用声音", "App Sound"), isOn: $m.audio).padding(.leading, 10)
+                    }
                 }
-                Picker(L("画面大小", "Size"), selection: $m.size) {
-                    ForEach(AppModel.sizes, id: \.self) { Text(sizeLabel($0)).tag($0) }
-                }
-                Picker(L("帧率", "Frame rate"), selection: $m.fps) {
-                    Text("30").tag(30)
-                    Text("60").tag(60)
-                }
-                .pickerStyle(.segmented)
-                Picker(L("视频像素", "Video pixels"), selection: $m.scale) {
-                    Text(L("2 倍（清晰）", "2× (sharp)")).tag(2)
-                    Text(L("1 倍（文件小）", "1× (smaller file)")).tag(1)
-                }
-                .pickerStyle(.segmented)
-                Picker(L("编码", "Codec"), selection: $m.hevc) {
-                    Text("H.264").tag(false)
-                    Text(L("HEVC（文件小）", "HEVC (smaller file)")).tag(true)
-                }
-                .pickerStyle(.segmented)
-                Toggle(L("录入系统鼠标指针", "Record the system pointer"), isOn: $m.cursor)
-                Toggle(L("录入应用的声音", "Record the app's sound"), isOn: $m.audio)
-            }
 
-            Section {
-                LabeledContent(L("命令行", "Command line")) { status(m.cliInstalled ? .installed : .missing, "~/.local/bin/vdrec") }
-                ForEach(Installer.targets) { t in
-                    LabeledContent(t.name) { status(m.skillStates[t.id] ?? .noAgent, t.label) }
-                }
-                HStack {
-                    Button(allInstalled ? L("重新安装", "Reinstall") : L("安装", "Install")) { install() }
-                    Button(L("复制说明", "Copy Instructions")) { copySkill() }
-                }
-                if let agentNote { Text(agentNote).font(.caption).foregroundStyle(.secondary) }
-            } header: {
-                Text(L("给 AI agent 用", "For AI agents"))
-            } footer: {
-                Text(L("装好后，打勾的 agent 能用 vdrec 命令自己录屏。VDRec 更新时说明会跟着更新。",
-                       "Once installed, the checked agents can record on their own with the vdrec command. The instructions are refreshed when VDRec updates."))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            Section(L("权限", "Permissions")) {
-                permission(L("屏幕录制", "Screen Recording"), m.screenOK) { m.requestScreen() }
-                permission(L("辅助功能", "Accessibility"), m.axOK) { m.requestAccessibility() }
-            }
-
-            Section(L("更新", "Updates")) {
-                LabeledContent(L("版本", "Version")) {
-                    HStack {
-                        Text(AppUpdater.version).foregroundStyle(.secondary)
-                        Button(L("更新记录…", "Release Notes…")) { showChangelog(update: false) }
-                        if AppUpdater.enabled {
-                            Button(L("检查更新…", "Check for Updates…")) { AppUpdater.shared.checkForUpdates() }
+                group(L("给 AI Agent 用", "For AI Agents")) {
+                    row(L("命令行", "Command Line")) {
+                        pathPill("~/.local/bin/vdrec")
+                        status(m.cliInstalled ? .installed : .missing)
+                        if !m.cliInstalled {
+                            Button(L("安装", "Install")) { run { try Installer.installCLI() } }.buttonStyle(.borderedProminent)
+                        }
+                        Button(L("复制说明", "Copy Instructions")) { copySkill() }
+                    }
+                    ForEach(Installer.targets) { t in
+                        let state = m.skillStates[t.id] ?? .noAgent
+                        hair
+                        row(t.name) {
+                            status(state).help(t.label)
+                            switch state {
+                            case .installed: Button(L("重新安装", "Reinstall")) { run { try Installer.install(t) } }
+                            case .missing: Button(L("安装", "Install")) { run { try Installer.install(t) } }.buttonStyle(.borderedProminent)
+                            case .noAgent: EmptyView()
+                            }
                         }
                     }
                 }
+                if let agentNote {
+                    Text(agentNote).font(.system(size: 11)).foregroundStyle(Theme.text2).padding(.leading, 4).padding(.top, -6)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                group(L("系统权限", "Permissions")) {
+                    HStack(spacing: 0) {
+                        permission(L("屏幕录制", "Screen Recording"), m.screenOK) { m.requestScreen() }
+                        Theme.line.frame(width: 1)
+                        permission(L("辅助功能", "Accessibility"), m.axOK) { m.requestAccessibility() }
+                    }
+                    .frame(height: 33)
+                }
             }
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+            .padding(.bottom, 14)
+
+            HStack(spacing: 7) {
+                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 20, height: 20)
+                Text("VDRec \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?")")
+                    .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.text).help(AppUpdater.version)
+                // 稿上写的是「已是最新版本」；这里只说确实知道的
+                Text("· " + updateLine).font(.system(size: 11.5)).foregroundStyle(readyVersion == nil ? Theme.text2 : Theme.tealInk)
+                Spacer(minLength: 0)
+                Button(L("更新记录", "Release Notes")) { showChangelog(update: false) }
+                if AppUpdater.enabled {
+                    Button(L("检查更新", "Check for Updates")) { AppUpdater.shared.checkForUpdates() }
+                }
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 42)
+            .background(Theme.fill.opacity(0.6))
+            .overlay(alignment: .top) { Theme.line.frame(height: 1) }
         }
-        .formStyle(.grouped)
-        .frame(width: 460)
-        // 窗口贴合内容的高度；屏幕矮、放不下时封顶，表单在里面滚动（标题栏留 40 点）
-        .frame(maxHeight: (NSScreen.main?.visibleFrame.height ?? 800) - 40)
+        .controlSize(.small)
+        .toggleStyle(.switch)
+        .tint(Theme.tealFill)
+        .frame(width: 560)
         .fixedSize(horizontal: false, vertical: true)
         .onAppear {
             m.refreshPermissions()
             m.refreshAgentStatus()
+            readyVersion = AppUpdater.shared.readyVersion
             AppUpdater.shared.personHere()
             if ChangelogModel.shared.pending != nil { showChangelog(update: true) }
         }
     }
 
+    // MARK: 零件
+
+    private func group<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.text2).padding(.leading, 4)
+            VStack(spacing: 0) { content() }
+                .background(RoundedRectangle(cornerRadius: 9).fill(Theme.card))
+                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.line, lineWidth: 1))
+        }
+    }
+
+    private func row<Content: View>(_ name: String, @ViewBuilder _ content: () -> Content) -> some View {
+        HStack(spacing: 8) {
+            Text(name).font(.system(size: 13)).foregroundStyle(Theme.text)
+            Spacer(minLength: 12)
+            content()
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: 33)
+    }
+
+    private var hair: some View { Theme.line.frame(height: 1).padding(.leading, 12) }
+
+    private func pathPill(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11, design: .monospaced))
+            .foregroundStyle(Theme.text2)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .padding(.horizontal, 7)
+            .frame(height: 20)
+            .background(RoundedRectangle(cornerRadius: 5).fill(Theme.fill))
+            .layoutPriority(1)
+    }
+
+    private func status(_ s: Installer.State) -> some View {
+        dot(s == .installed, s == .installed ? L("已安装", "Installed") : s == .missing ? L("未安装", "Not Installed") : L("没检测到", "Not Found"))
+    }
+
+    /// 实心绿点：好了；空心灰圈：还没有
+    private func dot(_ ok: Bool, _ text: String) -> some View {
+        HStack(spacing: 5) {
+            if ok {
+                Circle().fill(Theme.green).frame(width: 6, height: 6)
+            } else {
+                Circle().strokeBorder(Theme.text3, lineWidth: 1.2).frame(width: 7, height: 7)
+            }
+            Text(text).font(.system(size: 11.5)).foregroundStyle(ok ? Theme.greenText : Theme.text2)
+        }
+        .fixedSize()
+    }
+
+    private func permission(_ name: String, _ ok: Bool, _ action: @escaping () -> Void) -> some View {
+        HStack(spacing: 8) {
+            Text(name).font(.system(size: 13)).foregroundStyle(Theme.text)
+            Spacer(minLength: 8)
+            dot(ok, ok ? L("已开启", "On") : L("未开启", "Off"))
+            if !ok { Button(L("前往授权", "Open Settings"), action: action) }
+        }
+        .padding(.horizontal, 12)
+        .frame(maxWidth: .infinity)
+    }
+
+    private var laptopHelp: String {
+        let x = { (v: String) in v.replacingOccurrences(of: "x", with: " × ") }
+        return AppModel.laptopSize.map { L("笔记本屏幕：\(x($0))", "Laptop screen: \(x($0))") }
+            ?? L("这台 Mac 没有笔记本屏幕，选它按 1920 × 1080 录", "This Mac has no laptop screen; that choice records at 1920 × 1080")
+    }
+
+    private var updateLine: String {
+        if let readyVersion { return L("新版本 \(readyVersion) 已下载", "Version \(readyVersion) is ready") }
+        return AppUpdater.enabled ? L("自动更新已开", "Updates automatically") : L("自测构建，不自动更新", "Local build, no automatic updates")
+    }
+
+    // MARK: 操作
+
     func showChangelog(update: Bool) {
         if update { ChangelogModel.shared.showUpdate() } else { ChangelogModel.shared.showAll() }
         NSApp.activate()
         openWindow(id: "changelog")
-    }
-
-    func sizeLabel(_ s: String) -> String {
-        let x = { (v: String) in v.replacingOccurrences(of: "x", with: " × ") }
-        guard s == "laptop" else { return x(s) }
-        return AppModel.laptopSize.map { L("笔记本屏幕（\(x($0))）", "Laptop screen (\(x($0)))") }
-            ?? L("笔记本屏幕（这台没有，用 1920 × 1080）", "Laptop screen (none on this Mac: 1920 × 1080)")
-    }
-
-    var allInstalled: Bool { m.cliInstalled && !m.skillStates.values.contains(.missing) }
-
-    @ViewBuilder
-    func status(_ s: Installer.State, _ path: String) -> some View {
-        switch s {
-        case .installed:
-            HStack(spacing: 6) {
-                Text(path).foregroundStyle(.secondary)
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityLabel(L("已安装", "Installed"))
-            }
-        case .missing: Text(L("未安装", "Not installed")).foregroundStyle(.secondary)
-        case .noAgent: Text(L("没检测到", "Not found")).foregroundStyle(.tertiary)
-        }
-    }
-
-    func permission(_ name: String, _ ok: Bool, _ action: @escaping () -> Void) -> some View {
-        LabeledContent(name) {
-            if ok {
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityLabel(L("已授权", "Granted"))
-            } else {
-                Button(L("授权", "Grant"), action: action)
-            }
-        }
     }
 
     func chooseFolder() {
@@ -137,9 +202,10 @@ struct SettingsView: View {
         if panel.runModal() == .OK, let url = panel.url { m.outputDir = url.path }
     }
 
-    func install() {
+    /// 装命令行或说明；出错把原因写在卡片下面
+    func run(_ install: () throws -> Void) {
         do {
-            try Installer.install()
+            try install()
             agentNote = nil
         } catch {
             agentNote = error.localizedDescription
@@ -152,5 +218,34 @@ struct SettingsView: View {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
         agentNote = L("已复制，可以贴给别的 agent", "Copied. Paste it to any other agent.")
+    }
+}
+
+/// 分段选择：灰底槽里一块白色的是选中的。
+struct Segments<T: Hashable>: View {
+    @Binding var value: T
+    let options: [(T, String)]
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options, id: \.0) { option in
+                let on = option.0 == value
+                Button { value = option.0 } label: {
+                    Text(option.1)
+                        .font(.system(size: 11.5, weight: on ? .medium : .regular))
+                        .monospacedDigit()
+                        .foregroundStyle(on ? Theme.text : Theme.text2)
+                        .padding(.horizontal, 9)
+                        .frame(height: 20)
+                        .background(RoundedRectangle(cornerRadius: 5).fill(on ? Theme.knob : .clear).shadow(color: .black.opacity(on ? 0.14 : 0), radius: 1, y: 0.5))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .padding(2)
+        .background(RoundedRectangle(cornerRadius: 7).fill(Theme.fill))
+        .fixedSize()
     }
 }

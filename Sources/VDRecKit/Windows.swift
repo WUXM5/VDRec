@@ -26,6 +26,8 @@ public struct WindowInfo: Codable, Hashable, Sendable, Identifiable {
     /// 窗口大小（点），如 "1512x982"
     public let size: String
     public let minimized: Bool
+    /// 不在现在看得见的桌面上（在别的桌面或全屏空间里）
+    public let otherDesktop: Bool
 }
 
 /// 按什么找窗口：窗口编号最准；否则按应用（名字或 Bundle ID）、标题片段、进程号组合着找。
@@ -58,6 +60,14 @@ public enum Windows {
         guard let mainConnection, let spacesForWindows else { return false }
         // 7：当前的和别的桌面都算
         let spaces = spacesForWindows(mainConnection(), 7, [id] as CFArray)?.takeRetainedValue() as? [Int]
+        return spaces?.isEmpty == false
+    }
+
+    /// 窗口在现在看得见的桌面上。私有接口没了就都当在。
+    static func onCurrentDesktop(_ id: Int) -> Bool {
+        guard let mainConnection, let spacesForWindows else { return true }
+        // 5：只算各块屏幕上正显示着的桌面
+        let spaces = spacesForWindows(mainConnection(), 5, [id] as CFArray)?.takeRetainedValue() as? [Int]
         return spaces?.isEmpty == false
     }
 
@@ -110,9 +120,10 @@ public enum Windows {
     static func info(_ window: AXUIElement, _ app: NSRunningApplication) -> WindowInfo? {
         let id = id(of: window)
         guard id != 0, let f = AX.frame(window) else { return nil }
+        let minimized = AX.value(window, kAXMinimizedAttribute, as: Bool.self) == true
         return WindowInfo(id: id, app: app.localizedName ?? "", bundleId: app.bundleIdentifier, pid: app.processIdentifier,
                           title: AX.title(window), size: "\(Int(f.width))x\(Int(f.height))",
-                          minimized: AX.value(window, kAXMinimizedAttribute, as: Bool.self) == true)
+                          minimized: minimized, otherDesktop: !minimized && !onCurrentDesktop(id))
     }
 
     /// 有程序坞图标的应用，不含 VDRec 自己

@@ -19,7 +19,7 @@ enum Installer {
     /// Claude Code 读 ~/.claude/skills；Codex、pi 都读 ~/.agents/skills（2026-12-04 查过 codex 0.173、pi 的代码）。
     static let targets = [
         Target(name: "Claude Code", dir: ".claude/skills", detect: [".claude"]),
-        Target(name: L("Codex、pi", "Codex, pi"), dir: ".agents/skills", detect: [".agents", ".codex", ".pi"]),
+        Target(name: "Codex / pi", dir: ".agents/skills", detect: [".agents", ".codex", ".pi"]),
     ]
 
     static let home = FileManager.default.homeDirectoryForCurrentUser
@@ -40,8 +40,8 @@ enum Installer {
         Bundle.main.url(forResource: "SKILL", withExtension: "md").flatMap { try? String(contentsOf: $0, encoding: .utf8) }
     }
 
-    /// 装命令行和说明。~/.local/bin/vdrec 已经是别的普通文件时不覆盖；说明只装给这台机器在用的 agent。
-    static func install() throws {
+    /// 把命令行链接到 ~/.local/bin/vdrec。那里已经是别的普通文件时不覆盖。
+    static func installCLI() throws {
         let fm = FileManager.default
         try fm.createDirectory(at: cliLink.deletingLastPathComponent(), withIntermediateDirectories: true)
         if let dest = try? fm.destinationOfSymbolicLink(atPath: cliLink.path) {
@@ -50,11 +50,14 @@ enum Installer {
             throw VDRecError(L("\(cliLink.path) 已经有一个文件（不是链接），没有覆盖", "\(cliLink.path) already exists and is not a link; left as it is"))
         }
         if !cliInstalled { try fm.createSymbolicLink(at: cliLink, withDestinationURL: cliTarget) }
+    }
+
+    /// 给一家 agent 装说明；说明里用的是 vdrec 命令，所以命令行一起装上。
+    static func install(_ t: Target) throws {
+        try installCLI()
         guard let text = skillText() else { return }
-        for t in targets where state(t) != .noAgent {
-            try fm.createDirectory(at: t.file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try text.write(to: t.file, atomically: true, encoding: .utf8)
-        }
+        try FileManager.default.createDirectory(at: t.file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try text.write(to: t.file, atomically: true, encoding: .utf8)
     }
 
     /// 启动时把已经装过的说明换成这一版 App 自带的，App 更新后 agent 读到的说明跟着更新。

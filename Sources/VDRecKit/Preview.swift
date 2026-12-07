@@ -10,7 +10,8 @@ public struct PreviewSource {
     public let size: CGSize
 }
 
-/// 只看不能点的实时画面：另开一路低负担的采集（1 倍像素、每秒 30 帧），和录制互不影响。
+/// 只看不能点的实时画面：另开一路低负担的采集，和录制互不影响。
+/// 预览窗口用 1 倍像素、每秒 30 帧；面板里的小画面更小更慢。
 public final class Preview: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     /// 画面画在这一层上
     public let layer: CALayer = {
@@ -22,27 +23,51 @@ public final class Preview: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
     /// 画面来源没了（录制停了、虚拟屏移除了）
     public var onEnd: (@MainActor () -> Void)?
     private var stream: SCStream?
+    /// 已经出过画面了
+    @MainActor public private(set) var live = false
 
     public override init() {}
 
-    @MainActor
-    public func start(_ source: PreviewSource) async throws {
+    private static func config(_ source: PreviewSource, fps: Int, width: Int?) -> SCStreamConfiguration {
+        let k = width.map { CGFloat($0) / source.size.width } ?? 1
         let cfg = SCStreamConfiguration()
         cfg.sourceRect = source.rect
-        cfg.width = Int(source.size.width)
-        cfg.height = Int(source.size.height)
-        cfg.minimumFrameInterval = CMTime(value: 1, timescale: 30)
+        cfg.width = Int(source.size.width * k)
+        cfg.height = Int(source.size.height * k)
+        cfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(fps))
         cfg.showsCursor = true
-        let s = SCStream(filter: source.filter, configuration: cfg, delegate: self)
+        return cfg
+    }
+
+    /// width：画面缩到多少像素宽；nil 是 1 倍像素。已经在放的再调一次不重开。
+    @MainActor
+    public func start(_ source: PreviewSource, fps: Int = 30, width: Int? = nil) async throws {
+        guard stream == nil else { return }
+        let s = SCStream(filter: source.filter, configuration: Self.config(source, fps: fps, width: width), delegate: self)
         try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: .global(qos: .userInteractive))
-        try await s.startCapture()
+        // 先记下再开始：头一帧可能赶在 startCapture 返回之前到
         stream = s
+        do {
+            try await s.startCapture()
+        } catch {
+            if stream === s { stream = nil }
+            throw error
+        }
+    }
+
+    /// 截一张当前画面垫着。采集那一路只在画面有变化时才来帧：画面不动、又正赶上刚开始录，可能一帧都等不到
+    /// （2026-12-06 虚拟机里面板上的小画面一直黑过）。已经来过帧、或者已经停了，就不动。
+    @MainActor
+    public func seed(_ source: PreviewSource, width: Int? = nil) async {
+        let still = try? await SCScreenshotManager.captureImage(contentFilter: source.filter, configuration: Self.config(source, fps: 1, width: width))
+        if let still, stream != nil, !live { layer.contents = still }
     }
 
     @MainActor
     public func stop() {
         stream?.stopCapture { _ in }
         stream = nil
+        live = false
     }
 
     public func stream(_ stream: SCStream, didOutputSampleBuffer buffer: CMSampleBuffer, of type: SCStreamOutputType) {
@@ -50,7 +75,14 @@ public final class Preview: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         guard type == .screen, let image = CMSampleBufferGetImageBuffer(buffer),
               let surface = CVPixelBufferGetIOSurface(image)?.takeUnretainedValue() else { return }
         nonisolated(unsafe) let frame = surface
-        DispatchQueue.main.async { self.layer.contents = frame }
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                // 停了以后才到的帧不要
+                guard self.stream != nil else { return }
+                self.layer.contents = frame
+                self.live = true
+            }
+        }
     }
 
     public func stream(_ stream: SCStream, didStopWithError error: Error) {

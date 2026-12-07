@@ -53,6 +53,9 @@ public struct RecordingInfo: Sendable, Identifiable, Equatable {
     public let screen: String?
     /// 画面大小（点）
     public let size: CGSize
+    public let fps: Int
+    /// 画面里那些窗口各自的应用（进程号），按摆放顺序
+    public let pids: [Int32]
 }
 
 public struct RecordingResult: Sendable {
@@ -89,6 +92,10 @@ public final class Recorder {
     public var onChange: (() -> Void)?
     /// 窗口没了、到了设定的时长、或系统中断录制时，自动停止后回调。
     public var onAutoStop: ((RecordingInfo, Result<RecordingResult, Error>) -> Void)?
+    /// 一段录制存好了（不管是谁停的）。
+    public var onFinish: ((RecordingInfo, RecordingResult) -> Void)?
+    /// 已经停了、文件还在收尾的那几段的输出文件
+    public private(set) var finishing: Set<URL> = [] { didSet { onChange?() } }
     /// 正在做、排着队的操作数
     public private(set) var pending = 0 { didSet { onChange?() } }
 
@@ -329,8 +336,9 @@ public final class Recorder {
         }
 
         lastRecording += 1
+        let pids = window.map { [Windows.pid(of: $0)] } ?? stage.placed.map { Windows.pid(of: $0.window) }
         let info = RecordingInfo(id: "r\(lastRecording)", target: name, output: output, startedAt: Date(),
-                                 screen: stage.temporary ? nil : stage.id, size: rect.size)
+                                 screen: stage.temporary ? nil : stage.id, size: rect.size, fps: o.fps, pids: pids)
         let s = Session(info: info, stage: stage, window: window, stream: stream, delegate: delegate,
                         source: PreviewSource(filter: filter, rect: cfg.sourceRect, size: rect.size))
         sessions.append(s)
@@ -342,6 +350,8 @@ public final class Recorder {
         guard let s = sessions.first(where: { $0.info.id == id }) else {
             throw VDRecError(L("没有 id 为 \(id) 的录制", "No recording with id \(id)"))
         }
+        finishing.insert(s.info.output)
+        defer { finishing.remove(s.info.output) }
         sessions.removeAll { $0 === s }
         s.watchdog?.cancel()
         await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
@@ -356,7 +366,9 @@ public final class Recorder {
         let seconds = (try? await asset.load(.duration)).map { CMTimeGetSeconds($0) } ?? 0
         let size = (try? await asset.loadTracks(withMediaType: .video).first?.load(.naturalSize)) ?? .zero
         let bytes = ((try? FileManager.default.attributesOfItem(atPath: s.info.output.path))?[.size] as? NSNumber)?.int64Value ?? 0
-        return RecordingResult(id: id, output: s.info.output, seconds: seconds, width: Int(size.width), height: Int(size.height), bytes: bytes)
+        let result = RecordingResult(id: id, output: s.info.output, seconds: seconds, width: Int(size.width), height: Int(size.height), bytes: bytes)
+        onFinish?(s.info, result)
+        return result
     }
 
     /// 每秒看一次：窗口没了（比如 agent 结束了空间）、到时长、或系统中断，就自动停。
@@ -487,7 +499,9 @@ public final class Recorder {
     }
 
     /// n 个窗口在画面里怎么排（相对画面左上角）：三个以内排一行，再多按方阵。
-    static func tile(_ n: Int, in size: CGSize) -> [CGRect] {
+    public static func tile(_ n: Int, in size: CGSize) -> [CGRect] {
+        // 面板里清空选择的那一刻会用 0 个来问（2026-12-06 虚拟机里除以零崩过）
+        guard n > 0 else { return [] }
         let cols = n <= 3 ? n : Int(Double(n).squareRoot().rounded(.up))
         let rows = (n + cols - 1) / cols
         let w = (size.width / CGFloat(cols)).rounded(.down), h = (size.height / CGFloat(rows)).rounded(.down)

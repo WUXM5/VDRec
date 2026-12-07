@@ -18,22 +18,24 @@ The interface and messages are in English or Simplified Chinese, following the s
 
 1. Download the DMG from [Releases](../../releases) and drag VDRec into Applications.
 2. VDRec is not notarized, so macOS blocks the first launch. Run `xattr -dr com.apple.quarantine /Applications/VDRec.app`, or try to open it once and then allow it in System Settings → Privacy & Security.
-3. Click the menu bar icon and grant Screen Recording and Accessibility, then quit and reopen VDRec.
-4. On the first recording, macOS asks whether VDRec may bypass the system window picker. Allow it.
+3. Click the menu bar icon (a small screen) and grant Screen Recording and Accessibility from the two cards, then quit and reopen VDRec.
+4. The first time the panel opens after that, macOS asks whether VDRec may bypass the system window picker. Allow it.
 
 ## Use it
 
 Click the menu bar icon, pick a window, and click Record. Stop from the same panel. Videos are saved to `~/Movies/VDRec` unless you choose another folder.
 
-- **Any app.** The panel lists the windows of every app, including minimized ones and windows on other desktops. While ego lite is running, its agent task spaces are listed first.
-- **Several windows in one video.** ⌘-click several windows and click Record: VDRec puts them side by side on one virtual display and records the whole picture.
+- **Any app.** The panel lists the windows of every app with a thumbnail, including minimized ones and windows on other desktops. While ego lite is running, its agent task spaces are listed first.
+- **Several windows in one video.** Click the ring at the start of each row (or ⌘-click the rows). The numbers in the rings are the left-to-right order; a small preview shows the layout, and Record Together records them side by side on one virtual display.
 - **Several recordings at once.** Start another recording while one is running; each gets its own virtual display.
-- **Watch it live.** A recorded window is not on your screens. Click the eye on a recording to open a view of what is being recorded (view only).
+- **Watch it live.** A recorded window is not on your screens. Each recording is a card in the panel with a small live picture; click it for a floating monitor window (view only) with a timer and a Stop button. Recordings started by an agent are marked ✦ Agent.
+- **When it's done**, the panel shows the finished video with Play and Show in Finder. The three most recent videos are listed below.
+- **The menu bar icon** turns into a red pill with a timer while you record, and into a dark pill with ✦ and a count while only agents record.
 - **Settings**: the output folder, the window size (by default the same size as the Mac's built-in screen), the frame rate, H.264 or HEVC, video pixels at 2× or 1× the window size, the system pointer, and the app's sound.
 
 ## For AI agents
 
-In Settings, under the agent section, click Install. VDRec links `~/.local/bin/vdrec` and copies its skill file to `~/.claude/skills/vdrec` (Claude Code) and `~/.agents/skills/vdrec` (Codex, pi), for the agents found on the Mac. Settings shows which ones are installed. Installed skill files are refreshed when VDRec is updated.
+In Settings, under For AI Agents, click Install next to the command line or an agent. VDRec links `~/.local/bin/vdrec` and copies its skill file to `~/.claude/skills/vdrec` (Claude Code) and `~/.agents/skills/vdrec` (Codex, pi), for the agents found on the Mac. Settings shows which ones are installed. Installed skill files are refreshed when VDRec is updated.
 
 ```bash
 vdrec list                               # windows that can be recorded (and ego lite task spaces)
@@ -69,7 +71,7 @@ Releases are always signed with the same certificate, so macOS keeps the Screen 
 
 - **Recording one window.** The private CoreGraphics class `CGVirtualDisplay` creates a HiDPI display 80 points taller than the window. VDRec moves and resizes the window with the Accessibility API, then ScreenCaptureKit records only that window's app, cropped to the window, and `SCRecordingOutput` writes H.264 or HEVC. When you stop, the window goes back to where it was and the display is removed. A window that can't be resized is recorded at its own size. The window stays on a real display the whole time, so the app keeps drawing at full frame rate.
 - **Finding windows.** The Accessibility API only lists the windows on the current desktop. VDRec also finds windows on other desktops and in full-screen spaces by probing the app's accessibility element ids (the approach AltTab uses), and keeps only windows that are on some desktop, which leaves out windows an app keeps hidden.
-- **Several windows.** A standing virtual screen (`vdrec screen create`) is the same kind of display, kept until you remove it. Recording it captures everything on it below its menu bar. ⌘-clicking several windows in the panel does the same with a temporary screen and an automatic side-by-side layout.
+- **Several windows.** A standing virtual screen (`vdrec screen create`) is the same kind of display, kept until you remove it. Recording it captures everything on it below its menu bar. Picking several windows in the panel does the same with a temporary screen and an automatic side-by-side layout.
 - **Sound.** With sound on, a window recording contains only that app's sound; a whole-screen recording contains the Mac's sound.
 - **Hidden ego lite spaces.** ego lite doesn't create a visible window for a task space nobody is watching. VDRec opens one the way a person would: it brings an ego window to the front, opens the Spaces overview (or uses it if you already have it open), scrolls to the space's card if it's out of view, hovers over the card, clicks "Open Space in new window", closes the overview if it opened it, and switches back to the app you were using. This takes about a second, and ego lite is in front for that second. ego lite only reacts to a hover while the real pointer is over its window: if your pointer is already over one of your own ego windows, VDRec uses that window and sends the hover to ego lite only, so your pointer doesn't move; otherwise the pointer jumps to the card and back in about half a second. After recording, that window is minimized again.
 - **Permissions stay with the app.** The `vdrec` command sends requests to the app over a Unix socket in `~/Library/Application Support/VDRec` that only your user can open. Terminals and agents don't need Screen Recording permission.

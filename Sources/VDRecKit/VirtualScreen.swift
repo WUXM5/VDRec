@@ -14,6 +14,7 @@ public final class VirtualScreen {
 
     /// width × height 是点；按 2 倍像素出画面。
     public init(width w: Int, height h: Int) async throws {
+        let before = Self.origins()
         let serial = (UInt32(1)...).first { !Self.serials.contains($0) }!
         let d = CGVirtualDisplayDescriptor()
         d.setDispatchQueue(DispatchQueue.main)
@@ -38,9 +39,12 @@ public final class VirtualScreen {
         Self.serials.insert(serial)
         Self.ensureHiDPI(id, width: w, height: h)
         _ = await waitUntil(3) { CGDisplayCopyDisplayMode(id)?.pixelWidth == w * 2 }
+        await moveAside(restoring: before)
+        Self.live.add(self)
+        Self.watchDisplays()
     }
 
-    public var bounds: CGRect { CGDisplayBounds(displayID) }
+    public nonisolated var bounds: CGRect { CGDisplayBounds(displayID) }
 
     public var scale: Double {
         Double(CGDisplayCopyDisplayMode(displayID)?.pixelWidth ?? Int(bounds.width)) / bounds.width
@@ -50,6 +54,76 @@ public final class VirtualScreen {
         guard display != nil else { return }
         display = nil
         Self.serials.remove(serial)
+        Self.live.remove(self)
+    }
+
+    // MARK: 摆在哪
+    //
+    // 新显示器默认接在主屏右边，原来在那儿的屏会被挤开。2026-12-12 本机的排列记录里，两台外接屏中间插进了虚拟屏，
+    // 另一台被推远，只能穿过看不见的虚拟屏才过得去，指针会消失在里面。所以建好后把别的屏放回原位，
+    // 虚拟屏挪到整个排列最右下那块屏的右下角外面：只碰一个角、不共用边。
+
+    private static let live = NSHashTable<VirtualScreen>.weakObjects()
+    private static var watching = false
+    private static var settle: Task<Void, Never>?
+
+    /// 在线显示器左上角的全局坐标
+    static func origins() -> [CGDirectDisplayID: CGPoint] {
+        var n: UInt32 = 0
+        CGGetOnlineDisplayList(0, nil, &n)
+        var ids = [CGDirectDisplayID](repeating: 0, count: Int(n))
+        CGGetOnlineDisplayList(n, &ids, &n)
+        return Dictionary(uniqueKeysWithValues: ids.prefix(Int(n)).map { ($0, CGDisplayBounds($0).origin) })
+    }
+
+    /// 重叠或共用一段边（只在角上碰不算）
+    static func adjoins(_ a: CGRect, _ b: CGRect) -> Bool {
+        let w = min(a.maxX, b.maxX) - max(a.minX, b.minX)
+        let h = min(a.maxY, b.maxY) - max(a.minY, b.minY)
+        return (w >= 0 && h > 0) || (w > 0 && h >= 0)
+    }
+
+    /// 别的屏放到 others 记的位置，这块屏挪到它们右下角外面
+    private func moveAside(restoring others: [CGDirectDisplayID: CGPoint]) async {
+        let online = Self.origins()
+        let keep = others.filter { $0.key != displayID && online[$0.key] != nil }
+        // x + y 最大的那块屏：它右下角外面碰不到别的屏（能碰到的屏 maxX + maxY 一定更大）
+        guard let last = keep.map({ CGRect(origin: $0.value, size: CGDisplayBounds($0.key).size) })
+            .max(by: { $0.maxX + $0.maxY < $1.maxX + $1.maxY }) else { return }
+        let target = CGPoint(x: last.maxX, y: last.maxY)
+        var cfg: CGDisplayConfigRef?
+        guard CGBeginDisplayConfiguration(&cfg) == .success else { return }
+        for (id, o) in keep { CGConfigureDisplayOrigin(cfg, id, Int32(o.x), Int32(o.y)) }
+        CGConfigureDisplayOrigin(cfg, displayID, Int32(target.x), Int32(target.y))
+        // 系统按显示器组合记排列；记下这个摆法，下次建屏、插拔显示器时一开始就不挤
+        guard CGCompleteDisplayConfiguration(cfg, .permanently) == .success else { return }
+        let id = displayID
+        _ = await waitUntil(3) { CGDisplayBounds(id).origin == target }
+    }
+
+    /// 虚拟屏在的时候插拔显示器、开合笔记本，系统会重新排，可能又把虚拟屏夹进去：排完再挪开
+    private static func watchDisplays() {
+        guard !watching else { return }
+        watching = true
+        CGDisplayRegisterReconfigurationCallback({ _, flags, _ in
+            guard !flags.contains(.beginConfigurationFlag) else { return }
+            DispatchQueue.main.async { MainActor.assumeIsolated { VirtualScreen.displaysChanged() } }
+        }, nil)
+    }
+
+    private static func displaysChanged() {
+        settle?.cancel()
+        settle = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            guard !Task.isCancelled else { return }
+            for s in live.allObjects where s.display != nil {
+                let others = origins().filter { $0.key != s.displayID }
+                let mine = s.bounds
+                if others.contains(where: { adjoins(mine, CGRect(origin: $0.value, size: CGDisplayBounds($0.key).size)) }) {
+                    await s.moveAside(restoring: others)
+                }
+            }
+        }
     }
 
     /// 这块屏上菜单栏的高度。系统给每块屏幕都画菜单栏（「显示器具有单独的空间」开着，默认如此）时，顶上那一条放不了窗口。

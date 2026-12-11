@@ -23,6 +23,11 @@ struct ReleaseNote: Identifiable {
 enum Changelog {
     /// 新的在前。每版一到三条：先说改了什么，再说对你有什么用，不写技术细节。
     static let notes: [ReleaseNote] = [
+        ReleaseNote(version: "0.3.1", month: 12, day: 12, items: [
+            .init(title: L("接外接显示器时不再挡鼠标", "No more lost pointer with external displays"),
+                  detail: L("录制用的虚拟屏以前可能插到你两台显示器中间、把一台挤开，指针过去时会消失在看不见的屏上。现在它放在所有屏幕的右下角外面，你的显示器排列保持原样。",
+                            "The virtual screen used for recording could land between two of your displays and push one aside, so the pointer vanished on its way across. It now sits outside the bottom-right corner of your screens, and your display arrangement stays as it was.")),
+        ]),
         ReleaseNote(version: "0.3.0", month: 12, day: 7, items: [
             .init(title: L("任何应用的窗口都能录", "Record a window of any app"),
                   detail: L("不再只认 ego lite：菜单栏里列出所有应用的窗口，agent 也能用 vdrec 按应用、标题或窗口编号来录。",

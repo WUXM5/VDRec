@@ -109,16 +109,24 @@ public final class Recorder {
     private final class Stage {
         let id: String
         let display: VirtualScreen
-        /// 画面区域（全局坐标）：菜单栏以下、宽高是要的大小
-        let area: CGRect
+        /// 虚拟屏菜单栏的高度，画面从它下面开始
+        let top: CGFloat
+        let size: CGSize
         /// 跟着一段录制建的，录完就移除；不出现在 screens 里
         let temporary: Bool
         var placed: [Placed] = []
 
-        init(id: String, display: VirtualScreen, area: CGRect, temporary: Bool) {
+        /// 画面区域（全局坐标）：菜单栏以下、宽高是要的大小。插拔显示器时虚拟屏会被挪开，所以每次现算
+        var area: CGRect {
+            let b = display.bounds
+            return CGRect(x: b.minX, y: b.minY + top, width: size.width, height: size.height)
+        }
+
+        init(id: String, display: VirtualScreen, top: CGFloat, size: CGSize, temporary: Bool) {
             self.id = id
             self.display = display
-            self.area = area
+            self.top = top
+            self.size = size
             self.temporary = temporary
         }
     }
@@ -397,11 +405,10 @@ public final class Recorder {
     private func makeStage(width: Int, height: Int, temporary: Bool) async throws -> Stage {
         // 虚拟屏比画面高 80 点，留给它自己的菜单栏
         let display = try await VirtualScreen(width: width, height: height + 80)
-        let b = display.bounds
         let top = await display.menuBarHeight()
         if !temporary { lastScreen += 1 }
-        let stage = Stage(id: temporary ? "" : "s\(lastScreen)", display: display,
-                          area: CGRect(x: b.minX, y: b.minY + top, width: CGFloat(width), height: CGFloat(height)), temporary: temporary)
+        let stage = Stage(id: temporary ? "" : "s\(lastScreen)", display: display, top: top,
+                          size: CGSize(width: width, height: height), temporary: temporary)
         stages.append(stage)
         return stage
     }
